@@ -3,6 +3,12 @@ import { PipelineError, wrapPipelineError } from '../../shared/errors/pipelineEr
 
 const MAX_SIDE = 360
 const MIN_CONTOUR_AREA = 8
+const MAX_FILE_BYTES = 15 * 1024 * 1024
+
+export function validateImageFile(file: File) {
+  if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) throw new Error('Choose a PNG, JPEG, or WebP image.')
+  if (file.size > MAX_FILE_BYTES) throw new Error('Choose an image smaller than 15 MB.')
+}
 
 function polygonArea(points: Point[]) {
   return points.reduce((area, point, index) => {
