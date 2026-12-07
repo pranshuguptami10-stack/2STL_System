@@ -1,6 +1,6 @@
 # Documentation
 
-Start with the guide for the part of Image2Print you are working on. These guides describe separate pieces of the repository; the browser converter, Next.js app, and mesh worker are not yet one end-to-end production pipeline.
+Start with the guide for the part of Image2Print you are working on. The Next.js job API now dispatches fal.ai results to the mesh-worker integration contract and accepts authenticated worker callbacks. The checked-in FastAPI worker still needs the `/convert` orchestration endpoint, and the root browser converter remains independent, so the repository is not yet one end-to-end production pipeline.
 
 ## Product and engineering
 
