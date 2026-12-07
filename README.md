@@ -28,7 +28,7 @@ src/
   styles.css           Global application styling
 apps/web/               Next.js App Router shell, Drizzle schema, storage utilities, migrations
 packages/shared/        Shared job record contract
-services/mesh-worker/   FastAPI GLB repair and OBJ/STL export service
+services/mesh-worker/   FastAPI GLB repair, print normalization, and OBJ/STL/FBX export
 tests/
   features/            Image, geometry, and project tests
   shared/errors/       Pipeline error tests
@@ -47,12 +47,13 @@ The converter is designed for clear, high-contrast silhouettes. Mesh validation 
 
 ## Guides
 
+- [Documentation index](./docs/README.md)
 - [User Guide](./docs/user-guide.md)
 - [Developer Guide](./docs/developer-guide.md)
 
 ## Mesh worker
 
-The standalone FastAPI mesh processing service lives in [`services/mesh-worker`](./services/mesh-worker/README.md). It exposes `GET /health` and `POST /export/obj` / `POST /export/stl` for repaired GLB uploads.
+The standalone FastAPI mesh processing service lives in [`services/mesh-worker`](./services/mesh-worker/README.md). It exposes `GET /health`, `POST /export/obj`, `POST /export/stl`, and `POST /export/fbx`; Blender must be installed for FBX conversion.
 
 ## Next.js workspace
 

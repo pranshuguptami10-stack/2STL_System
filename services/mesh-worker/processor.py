@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import subprocess
 from io import BytesIO
 from os import PathLike
 from pathlib import Path
 from typing import BinaryIO, Literal
 
+import numpy as np
 import trimesh
 
 MeshSource = str | PathLike[str] | bytes | bytearray | BinaryIO
@@ -61,6 +63,66 @@ def repair_mesh(mesh: trimesh.Trimesh) -> trimesh.Trimesh:
     if repaired.is_watertight:
         trimesh.repair.fix_inversion(repaired, multibody=True)
     return repaired
+
+
+def normalize_for_printing(mesh: trimesh.Trimesh) -> trimesh.Trimesh:
+    """Return a copy centered on X/Y, resting on Z=0, with a 100 mm longest side.
+
+    The scale is uniform, so the source mesh proportions are preserved. The
+    original mesh is left unchanged.
+    """
+    if mesh.is_empty or len(mesh.vertices) == 0:
+        raise ValueError("Cannot normalize an empty mesh.")
+    if not np.isfinite(mesh.vertices).all():
+        raise ValueError("Cannot normalize a mesh with non-finite vertices.")
+
+    longest_axis = float(np.max(mesh.extents))
+    if not np.isfinite(longest_axis) or longest_axis <= 0:
+        raise ValueError("Cannot normalize a mesh with zero or invalid dimensions.")
+
+    normalized = mesh.copy()
+    bounds = normalized.bounds
+    center_xy = (bounds[0, :2] + bounds[1, :2]) / 2.0
+    normalized.apply_translation((-center_xy[0], -center_xy[1], -bounds[0, 2]))
+    normalized.apply_scale(100.0 / longest_axis)
+    return normalized
+
+
+def export_fbx(
+    source_glb: str | PathLike[str],
+    destination: str | PathLike[str],
+    *,
+    timeout_seconds: int = 600,
+) -> Path:
+    """Convert a GLB to FBX through the installed headless Blender executable."""
+    input_path = Path(source_glb).resolve()
+    output_path = Path(destination).resolve()
+    if input_path.suffix.lower() != ".glb" or not input_path.is_file():
+        raise ValueError("The input must be an existing .glb file.")
+    if output_path.suffix.lower() != ".fbx":
+        raise ValueError("The output path must end in .fbx.")
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+
+    command = [
+        "blender", "--background", "--python", "blender_export.py", "--",
+        str(input_path), str(output_path),
+    ]
+    try:
+        subprocess.run(
+            command,
+            cwd=Path(__file__).resolve().parent,
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=timeout_seconds,
+        )
+    except subprocess.CalledProcessError as exc:
+        detail = (exc.stderr or exc.stdout or "Blender conversion failed.").strip()
+        raise RuntimeError(detail[-4000:]) from exc
+
+    if not output_path.is_file() or output_path.stat().st_size == 0:
+        raise RuntimeError("Blender completed without creating an FBX file.")
+    return output_path
 
 
 def export_mesh(mesh: trimesh.Trimesh, file_format: ExportFormat) -> bytes:
