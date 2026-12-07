@@ -9,6 +9,8 @@ This guide describes the app's structure, image-to-mesh pipeline, validation rul
 - Three.js for indexed geometry and STL/OBJ serialization, with React Three Fiber and Drei for the viewport.
 - The browser Canvas API for pixel processing and silhouette extraction; no OpenCV runtime or external service is required.
 - Vitest for geometry, image-processing, persistence, and export regressions.
+- A separate Next.js App Router shell in `apps/web`, using Tailwind, Drizzle ORM, PostgreSQL, and S3-compatible presigned-storage utilities.
+- A standalone FastAPI service in `services/mesh-worker`, using trimesh for GLB repair and OBJ/STL export, with pytest coverage.
 
 ## Requirements and commands
 
@@ -27,7 +29,7 @@ npm run build  # TypeScript project build and Vite production bundle
 npm run preview
 ```
 
-The app is client-side. It has no application server, credentials, or remote conversion service.
+The original Vite converter remains client-side and does not require an application server. The Next.js shell and mesh worker are separate backend-capable parts of the repository; they are not yet connected to the original Vite conversion workflow.
 
 ## Source layout
 
@@ -41,9 +43,18 @@ The app is client-side. It has no application server, credentials, or remote con
 | [`src/components/ModelViewer.tsx`](../src/components/ModelViewer.tsx) | React Three Fiber scene, viewer-only cropped image texture overlay, lighting, grid, camera presets, and orbit controls. |
 | [`src/features/projects/projects.ts`](../src/features/projects/projects.ts) | LocalStorage reads/writes and persisted-project schema checks. |
 | [`src/shared/types.ts`](../src/shared/types.ts) | Shared image, dimension, project, and point types. |
-| [`tests/imageProcessing.test.ts`](../tests/imageProcessing.test.ts) | Binary-mask and image-derived silhouette regression cases. |
-| [`tests/geometry.test.ts`](../tests/geometry.test.ts) | Extrusion topology, shell intersections, dimensions, and STL regression cases. |
-| [`tests/projects.test.ts`](../tests/projects.test.ts) | Local project storage validation and failure handling. |
+| [`apps/web/src/db/schema.ts`](../apps/web/src/db/schema.ts) | Drizzle PostgreSQL schema for persisted conversion jobs. |
+| [`packages/shared/src/job-record.ts`](../packages/shared/src/job-record.ts) | Shared `JobRecord` and job-status contract used by the database schema. |
+| [`apps/web/lib/db.ts`](../apps/web/lib/db.ts) | Server-only PostgreSQL client and Drizzle instance. |
+| [`apps/web/lib/storage.ts`](../apps/web/lib/storage.ts) | S3-compatible presigned PUT/GET URL utilities. |
+| [`apps/web/scripts/test-fal.ts`](../apps/web/scripts/test-fal.ts) | Standalone fal.ai Hi3D queue smoke-test CLI. |
+| [`apps/web/migration/`](../apps/web/migration/) | Drizzle SQL migrations and schema snapshots. |
+| [`services/mesh-worker/main.py`](../services/mesh-worker/main.py) | FastAPI health and GLB-to-OBJ/STL endpoints. |
+| [`services/mesh-worker/processor.py`](../services/mesh-worker/processor.py) | GLB loading, watertightness checks, repair, and mesh exporters. |
+| [`services/mesh-worker/tests/test_processor.py`](../services/mesh-worker/tests/test_processor.py) | pytest coverage using a generated trimesh box primitive. |
+| [`tests/features/image-processing/imageProcessing.test.ts`](../tests/features/image-processing/imageProcessing.test.ts) | Binary-mask and image-derived silhouette regression cases. |
+| [`tests/features/modeling/geometry.test.ts`](../tests/features/modeling/geometry.test.ts) | Extrusion topology, shell intersections, dimensions, and STL regression cases. |
+| [`tests/features/projects/projects.test.ts`](../tests/features/projects/projects.test.ts) | Local project storage validation and failure handling. |`r`n| [`tests/shared/errors/pipelineErrors.test.ts`](../tests/shared/errors/pipelineErrors.test.ts) | Pipeline error wrapping and diagnostic reporting. |
 
 ## End-to-end data flow
 
@@ -77,7 +88,7 @@ The libraries wrap errors close to their source while preserving an already-clas
 | `stl-export`, `obj-export` | STL exporter, OBJ exporter |
 | `project-image-encoding`, `project-load`, `project-storage` | Project image encoder, project loader, local project storage |
 
-Console reports include `stage`, `component`, `code`, `diagnostic`, `userMessage`, cause/stack information, and relevant operation context such as settings, dimensions, MIME type, and triangle count. Do not add image data, data URLs, or other sensitive content to `PipelineContext`; it is designed for metadata only. When adding a stage, update the `PipelineStage` union and `stageComponents` map together, then cover error wrapping and reporting with a focused test in [`tests/pipelineErrors.test.ts`](../tests/pipelineErrors.test.ts).
+Console reports include `stage`, `component`, `code`, `diagnostic`, `userMessage`, cause/stack information, and relevant operation context such as settings, dimensions, MIME type, and triangle count. Do not add image data, data URLs, or other sensitive content to `PipelineContext`; it is designed for metadata only. When adding a stage, update the `PipelineStage` union and `stageComponents` map together, then cover error wrapping and reporting with a focused test in [`tests/shared/errors/pipelineErrors.test.ts`](../tests/shared/errors/pipelineErrors.test.ts).
 
 ## Image processing
 
@@ -114,7 +125,7 @@ The generated mesh is returned only if the validation result is valid and all th
 
 ### Adding geometry regressions
 
-Add focused cases in `tests/geometry.test.ts` or `tests/imageProcessing.test.ts`. Existing coverage includes circles, rectangles, holes, nested islands, an eight-tooth gear, irregular raster silhouettes, diagonal mask contacts, overlapping and vertex-pinched shells, dimension bounds, and binary STL length. The high-resolution geometry test exercises generation and STL serialization at roughly 9,400 triangles.
+Add focused cases in `tests/features/modeling/geometry.test.ts` or `tests/features/image-processing/imageProcessing.test.ts`. Existing coverage includes circles, rectangles, holes, nested islands, an eight-tooth gear, irregular raster silhouettes, diagonal mask contacts, overlapping and vertex-pinched shells, dimension bounds, and binary STL length. The high-resolution geometry test exercises generation and STL serialization at roughly 9,400 triangles.
 
 For every new valid solid, check zero boundary/non-manifold edges, zero degenerate/duplicate faces, consistent winding, positive volume, and expected XYZ bounds. Invalid inputs should assert a specific rejection rather than weaken export validation.
 
@@ -129,4 +140,20 @@ The export controls are enabled only when a model exists. `exportModel` checks v
 Projects are kept under the `image2print.projects.v1` LocalStorage key, with a 12-project cap. `shrinkForStorage` in `App.tsx` scales the saved source image to at most 1,200 pixels on its longest side and requests WebP encoding (the browser may fall back to PNG). `projects.ts` validates parsed records and refuses invalid data on save. Profile mode/settings are optional persisted fields for compatibility with older projects; separately uploaded view references and per-view collage crops stay in current app memory and are not saved. Storage failures are reported to the user rather than treated as successful saves.
 
 When changing the `Project` type or saved fields, update `src/shared/types.ts`, the schema guard in `src/features/projects/projects.ts`, project open/save code in `src/app/App.tsx`, and the project tests together. Consider a versioned storage key or migration if the persisted schema becomes incompatible.
+
+## Next.js backend utilities
+
+The separate Next.js workspace is under `apps/web`. Its Drizzle schema models `JobRecord` from `packages/shared`; migration SQL and Drizzle snapshots are stored in `apps/web/migration`. Generate migrations with `npm run db:generate -- --name <change>` and apply committed migrations with `npm run db:migrate` after setting `DATABASE_URL`. The app build does not connect to PostgreSQL, and the current browser shell does not yet create or update database jobs.
+
+`apps/web/lib/storage.ts` provides server-only, short-lived S3-compatible presigned upload and download URLs. These functions are utilities; no Next.js upload route currently calls them. Keep credentials server-side, and treat returned presigned URLs as bearer credentials.
+
+`apps/web/scripts/test-fal.ts` submits the documented Hi3D v3.0 sample image to fal.ai's queue API, polls the returned status and result URLs, and prints the generated GLB URL. It requires `FAL_KEY` and may incur inference charges, so it is an explicit CLI smoke test rather than a build or routine CI step.
+
+## Mesh worker service
+
+The independent FastAPI service is under `services/mesh-worker`. Run it from that directory with `uvicorn main:app --reload`. `GET /health` reports service readiness. `POST /export/obj` and `POST /export/stl` accept a multipart field named `file` containing a `.glb`; uploads are limited to 50 MiB.
+
+`processor.py` loads the GLB scene into a transformed trimesh, checks `mesh.is_watertight`, copies the mesh, calls `trimesh.repair.fill_holes`, and repairs winding/normals with `fix_normals` and `fix_inversion`. The API returns 422 if the mesh remains non-watertight after repair. Hole filling handles supported simple boundaries; it is not general self-intersection repair and does not guarantee printability.
+
+Install `services/mesh-worker/requirements.txt` in a Python virtual environment and run `python -m pytest -q` from the service directory. The suite builds its primitive test mesh in memory; no test GLB fixture is required.
 

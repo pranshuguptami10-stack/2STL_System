@@ -4,3 +4,8 @@ dist/
 .DS_Store
 .next/
 apps/web/out/
+.env*
+!.env.example
+.venv/
+__pycache__/
+.pytest_cache/

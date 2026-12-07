@@ -1,6 +1,6 @@
 # Image2Print
 
-A browser-based 2D image to 3D-printable model converter. Image processing, geometry generation, preview, and export run locally. No account or application backend is required.
+Image2Print is a multi-part image-to-3D project. The existing Vite browser converter keeps image preparation, geometry generation, preview, and STL/OBJ export on the device. The repository also includes a Next.js workspace shell in `apps/web`, shared job types in `packages/shared`, PostgreSQL/S3/fal.ai backend utilities for that web app, and a standalone FastAPI mesh worker in `services/mesh-worker`.
 
 ## Run locally
 
@@ -26,6 +26,9 @@ src/
     types.ts           Shared application data types
   main.tsx             React entry point
   styles.css           Global application styling
+apps/web/               Next.js App Router shell, Drizzle schema, storage utilities, migrations
+packages/shared/        Shared job record contract
+services/mesh-worker/   FastAPI GLB repair and OBJ/STL export service
 tests/
   features/            Image, geometry, and project tests
   shared/errors/       Pipeline error tests
@@ -46,3 +49,11 @@ The converter is designed for clear, high-contrast silhouettes. Mesh validation 
 
 - [User Guide](./docs/user-guide.md)
 - [Developer Guide](./docs/developer-guide.md)
+
+## Mesh worker
+
+The standalone FastAPI mesh processing service lives in [`services/mesh-worker`](./services/mesh-worker/README.md). It exposes `GET /health` and `POST /export/obj` / `POST /export/stl` for repaired GLB uploads.
+
+## Next.js workspace
+
+The App Router shell and its database, object-storage, and fal.ai utilities live in [`apps/web`](./apps/web/README.md). Its viewer starts with `/sample.glb`; the backend utilities and mesh worker are separate parts and are not yet wired into the original browser converter.
