@@ -8,7 +8,7 @@ Run `npm run db:generate -- --name <change>` to generate a checked-in migration 
 
 ## Presigned object storage
 
-`lib/storage.ts` is server-only. `createPresignedUpload` returns a short-lived S3-compatible PUT URL and the exact `Content-Type` header the uploader must send. It creates opaque keys under `jobs/<uuid>/input/`; it does not make objects public. `createPresignedDownload` returns a short-lived GET URL for a stored object. `POST /api/uploads` uses the upload utility to prepare uploads from the workspace.
+`lib/storage.ts` is server-only. `createPresignedUpload` returns a short-lived S3-compatible PUT URL and the exact `Content-Type` header the uploader must send. It creates opaque keys under `jobs/<uuid>/input/`; it does not make objects public. `createPresignedDownload` returns a short-lived GET URL for a stored object. `POST /api/uploads` remains available for clients using direct-to-storage uploads; `POST /api/jobs` currently accepts multipart form data and stores the input image server-side before creating the job.
 
 Configure `S3_BUCKET`, `S3_REGION`, `S3_ACCESS_KEY_ID`, and `S3_SECRET_ACCESS_KEY`. Set `S3_ENDPOINT` for MinIO, Cloudflare R2, or another compatible service; path-style access defaults on when an endpoint is set. Treat the returned signed URL as a bearer credential and avoid logging it.
 
@@ -20,6 +20,6 @@ Set `FAL_KEY` in `.env` or the shell. Do not put it in a `NEXT_PUBLIC_` variable
 
 ## Image upload and job creation
 
-`components/ImageUploader.tsx` validates PNG, JPG, and WebP files up to 10 MiB, previews them locally, and lets the user choose the `game_asset` or `3d_print` preset. Submission requests a short-lived URL from `POST /api/uploads`, uploads the image directly to S3-compatible storage, then sends `inputImageKey` and `preset` to `POST /api/jobs`. The jobs endpoint validates the request and inserts a queued row in PostgreSQL.
+`components/ImageUploader.tsx` validates PNG, JPG, and WebP files up to 10 MiB, previews them locally, and lets the user choose the `game_asset` or `3d_print` preset. It sends multipart form data to `POST /api/jobs`. The endpoint validates the form with Zod and image signatures, uploads the private image object, inserts a queued row, submits the Hi3D request to fal's queue with `APP_URL/api/webhooks/fal`, records the fal request ID, and advances the job to `generating`. Game assets request textures and PBR maps; 3D print jobs request geometry without textures. It returns the job ID without waiting for generation to finish. `GET /api/jobs/:id` returns current status and output/error details.
 
-The current `JobRecord` schema does not persist the selected preset, and creating a queued row does not yet dispatch work to fal.ai or the mesh worker. Storage credentials and `DATABASE_URL` must be configured for submissions to succeed.
+The signed fal webhook verifies the request signature, stores a returned GLB in private S3 storage, and advances jobs to `completed` or `failed`. Storage credentials, `DATABASE_URL`, `FAL_KEY`, and a publicly reachable HTTPS `APP_URL` must be configured in production. Run the migration before deploying the updated job preset/status schema. fal.ai's queue supports `webhookUrl` submissions and webhook delivery retries; handlers must be idempotent. See [fal queue documentation](https://fal.ai/docs/documentation/model-apis/inference/queue) and [webhook signature guidance](https://fal.ai/docs/documentation/model-apis/inference/webhooks).

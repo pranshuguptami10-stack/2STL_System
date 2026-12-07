@@ -12,13 +12,6 @@ type ImageUploaderProps = {
   onJobCreated?: (jobId: string) => void
 }
 
-type UploadUrlResponse = {
-  objectKey: string
-  uploadUrl: string
-  method: 'PUT'
-  headers: Record<string, string>
-}
-
 function getErrorMessage(error: unknown) {
   return error instanceof Error ? error.message : 'Something went wrong. Please try again.'
 }
@@ -77,31 +70,18 @@ export default function ImageUploader({ onJobCreated }: ImageUploaderProps) {
     setMessage('')
     setJobId('')
     try {
-      const uploadResponse = await fetch('/api/uploads', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ fileName: file.name, contentType: file.type }),
-      })
-      const uploadDetails = await uploadResponse.json() as UploadUrlResponse & { error?: string }
-      if (!uploadResponse.ok) throw new Error(uploadDetails.error || 'Could not prepare the image upload.')
-
-      const storageResponse = await fetch(uploadDetails.uploadUrl, {
-        method: uploadDetails.method,
-        headers: uploadDetails.headers,
-        body: file,
-      })
-      if (!storageResponse.ok) throw new Error('The image could not be uploaded to storage.')
-
+      const formData = new FormData()
+      formData.set('image', file)
+      formData.set('preset', preset)
       const jobResponse = await fetch('/api/jobs', {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ inputImageKey: uploadDetails.objectKey, preset }),
+        body: formData,
       })
-      const result = await jobResponse.json() as { id?: string; error?: string }
-      if (!jobResponse.ok || !result.id) throw new Error(result.error || 'Could not create the conversion job.')
-      setJobId(result.id)
-      setMessage('Your image is uploaded and the job is queued.')
-      onJobCreated?.(result.id)
+      const result = await jobResponse.json() as { jobId?: string; error?: string }
+      if (!jobResponse.ok || !result.jobId) throw new Error(result.error || 'Could not create the conversion job.')
+      setJobId(result.jobId)
+      setMessage('Your image is uploaded and generation has started.')
+      onJobCreated?.(result.jobId)
     } catch (error) {
       setMessage(getErrorMessage(error))
     } finally {

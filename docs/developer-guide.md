@@ -143,7 +143,7 @@ When changing the `Project` type or saved fields, update `src/shared/types.ts`, 
 
 ## Next.js backend utilities
 
-The separate Next.js workspace is under `apps/web`. Its Drizzle schema models `JobRecord` from `packages/shared`; migration SQL and Drizzle snapshots are stored in `apps/web/migration`. Generate migrations with `npm run db:generate -- --name <change>` and apply committed migrations with `npm run db:migrate` after setting `DATABASE_URL`. The app build does not connect to PostgreSQL, and the current browser shell does not yet create or update database jobs.
+The separate Next.js workspace is under `apps/web`. Its Drizzle schema models `JobRecord` from `packages/shared`; migration SQL and Drizzle snapshots are stored in `apps/web/migration`. Generate migrations with `npm run db:generate -- --name <change>` and apply committed migrations with `npm run db:migrate` after setting `DATABASE_URL`. `POST /api/jobs` validates multipart image input, stores the image, creates a queued record, submits fal.ai generation, and moves accepted work to `generating`; `GET /api/jobs/[id]` reads job status. The signed fal webhook stores completed GLBs and updates terminal job status. The workspace still needs the migration applied and production secrets configured before job submission is available.
 
 `apps/web/lib/storage.ts` provides server-only, short-lived S3-compatible presigned upload and download URLs. These functions are utilities; no Next.js upload route currently calls them. Keep credentials server-side, and treat returned presigned URLs as bearer credentials.
 

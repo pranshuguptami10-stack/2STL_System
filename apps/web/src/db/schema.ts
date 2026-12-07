@@ -1,12 +1,14 @@
 import { sql } from 'drizzle-orm'
 import { check, index, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core'
-import { jobStatuses, type JobRecord, type JobStatus } from '@image2print/shared'
+import { jobPresets, jobStatuses, type JobPreset, type JobRecord, type JobStatus } from '@image2print/shared'
 
 export const jobStatusEnum = pgEnum('job_status', jobStatuses)
+export const jobPresetEnum = pgEnum('job_preset', jobPresets)
 
 export const jobRecords = pgTable('job_records', {
   id: uuid('id').defaultRandom().primaryKey(),
   status: jobStatusEnum('status').notNull().default('queued'),
+  preset: jobPresetEnum('preset').notNull().default('3d_print'),
   inputImageKey: text('input_image_key').notNull(),
   outputModelKey: text('output_model_key'),
   falRequestId: text('fal_request_id'),
@@ -30,3 +32,4 @@ type IsEqual<Left, Right> = (<Value>() => Value extends Left ? 1 : 2) extends (<
 type Assert<Condition extends true> = Condition
 export type JobRecordSchemaMatchesShared = Assert<IsEqual<DbJobRecord, JobRecord>>
 export type JobStatusSchemaMatchesShared = Assert<IsEqual<(typeof jobStatuses)[number], JobStatus>>
+export type JobPresetSchemaMatchesShared = Assert<IsEqual<(typeof jobPresets)[number], JobPreset>>

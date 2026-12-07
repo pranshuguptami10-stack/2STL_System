@@ -1,2 +1,2 @@
-export { jobStatuses } from './job-record'
-export type { JobRecord, JobStatus } from './job-record'
+export { jobPresets, jobStatuses } from './job-record'
+export type { JobPreset, JobRecord, JobStatus } from './job-record'

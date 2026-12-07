@@ -1,7 +1,7 @@
 import 'server-only'
 import { randomUUID } from 'node:crypto'
 import { basename, extname } from 'node:path'
-import { GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3'
+import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 
 const UPLOAD_CONTENT_TYPES = new Set([
@@ -84,4 +84,26 @@ export async function createPresignedDownload(objectKey: string, expiresIn = 900
   }
   const command = new GetObjectCommand({ Bucket: requiredEnv('S3_BUCKET'), Key: objectKey })
   return getSignedUrl(getStorageClient(), command, { expiresIn })
+}
+
+/** Store an image or generated model as a private object. */
+export async function putPrivateObject(input: {
+  objectKey: string
+  contentType: string
+  body: Uint8Array
+}) {
+  const bucket = requiredEnv('S3_BUCKET')
+  if (!input.objectKey || input.objectKey.startsWith('/') || input.objectKey.includes('..') || input.objectKey.includes('\\')) {
+    throw new Error('A valid storage key is required.')
+  }
+  await getStorageClient().send(new PutObjectCommand({
+    Bucket: bucket,
+    Key: input.objectKey,
+    ContentType: input.contentType,
+    Body: input.body,
+  }))
+}
+
+export async function deletePrivateObject(objectKey: string) {
+  await getStorageClient().send(new DeleteObjectCommand({ Bucket: requiredEnv('S3_BUCKET'), Key: objectKey }))
 }
