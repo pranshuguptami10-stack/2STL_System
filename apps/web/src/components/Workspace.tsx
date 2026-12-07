@@ -1,25 +1,17 @@
 'use client'
 
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import {
-  Box, ChevronDown, ChevronRight, CircleHelp, FileImage, ImagePlus,
+  Box, ChevronDown, ChevronRight, CircleHelp, ImagePlus,
   Layers3, Move3D, PanelLeftClose, RotateCcw, ScanLine, SlidersHorizontal,
-  Sparkles, Upload,
+  Sparkles,
 } from 'lucide-react'
 import ViewerIsland from './ViewerIsland'
+import ImageUploader from '../../components/ImageUploader'
 
 export default function Workspace() {
-  const fileInput = useRef<HTMLInputElement>(null)
-  const [fileName, setFileName] = useState('')
   const [threshold, setThreshold] = useState(142)
   const [thickness, setThickness] = useState(4)
-  const [dragging, setDragging] = useState(false)
-
-  const acceptFile = (file?: File) => {
-    if (!file) return
-    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) return
-    setFileName(file.name)
-  }
 
   return (
     <main className="studio-shell">
@@ -47,19 +39,7 @@ export default function Workspace() {
 
           <section className="control-section">
             <div className="section-title"><span className="section-index">01</span><div><h2>Source image</h2><p>Start with a clear silhouette</p></div><ChevronDown size={15} /></div>
-            <button
-              className={`upload-card ${dragging ? 'upload-card-active' : ''}`}
-              onClick={() => fileInput.current?.click()}
-              onDragOver={(event) => { event.preventDefault(); setDragging(true) }}
-              onDragLeave={() => setDragging(false)}
-              onDrop={(event) => { event.preventDefault(); setDragging(false); acceptFile(event.dataTransfer.files[0]) }}
-            >
-              <input ref={fileInput} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(event) => acceptFile(event.target.files?.[0])} />
-              <span className="upload-icon">{fileName ? <FileImage size={20} /> : <ImagePlus size={20} />}</span>
-              <span className="upload-copy"><strong>{fileName || 'Drop an image or browse'}</strong><small>{fileName ? 'Image selected · Click to replace' : 'PNG, JPG, or WebP · Max 15 MB'}</small></span>
-              <Upload size={15} className="upload-action" />
-            </button>
-            <div className="helper-note"><Sparkles size={13} /><span>High contrast images give the cleanest results.</span></div>
+            <ImageUploader />
           </section>
 
           <section className="control-section">
@@ -86,7 +66,7 @@ export default function Workspace() {
             <button className="advanced-row"><SlidersHorizontal size={14} /> Advanced settings <ChevronRight size={14} /></button>
           </section>
 
-          <footer className="rail-footer"><span className="privacy-indicator" /><span>Images stay on your device</span><button aria-label="Privacy details"><CircleHelp size={14} /></button></footer>
+          <footer className="rail-footer"><span className="privacy-indicator" /><span>Images upload securely for processing</span><button aria-label="Privacy details"><CircleHelp size={14} /></button></footer>
         </aside>
 
         <section className="viewport-panel" aria-label="3D model preview">
@@ -94,7 +74,7 @@ export default function Workspace() {
           <ViewerIsland />
           <div className="viewport-caption"><span><Move3D size={13} /> Drag to orbit <i /> Scroll to zoom</span><span className="sample-indicator"><span /> Sample model loaded</span></div>
           <div className="viewport-bottom"><div className="orientation"><span className="axis x-axis">X</span><span className="axis y-axis">Y</span><span className="axis z-axis">Z</span><span className="axis-origin" /></div><div className="scene-status"><span>Perspective</span><i /><span>Studio lighting</span><i /><span>Grid: 10 mm</span></div></div>
-          <div className="empty-state-card"><div className="empty-state-icon"><ImagePlus size={16} /></div><span><strong>Your workspace is ready</strong><small>Upload an image to begin shaping your model.</small></span><button onClick={() => fileInput.current?.click()}>Upload image <ChevronRight size={14} /></button></div>
+          <div className="empty-state-card"><div className="empty-state-icon"><ImagePlus size={16} /></div><span><strong>Your workspace is ready</strong><small>Upload an image to begin shaping your model.</small></span><button onClick={() => document.querySelector<HTMLInputElement>('.image-uploader input[type="file"]')?.click()}>Upload image <ChevronRight size={14} /></button></div>
         </section>
       </div>
     </main>
