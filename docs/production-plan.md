@@ -1,6 +1,6 @@
 # Production rebuild plan
 
-This is a proposed target architecture for recreating Image2Print as one production product. It describes future work; it is not a description of features already connected in the repository. See [current architecture](architecture.md) for what exists today.
+This is a proposed target architecture for recreating Image2Print as one production product. It describes future work; it is not a description of features already connected in the repository. The Next.js app now has fal-to-worker dispatch and authenticated worker callbacks, but the checked-in FastAPI worker still needs the `/convert` orchestration endpoint. See [current architecture](architecture.md) for the current boundaries.
 
 ## Product boundary
 

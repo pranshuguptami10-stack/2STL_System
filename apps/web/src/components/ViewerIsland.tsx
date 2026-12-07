@@ -12,6 +12,6 @@ const ModelCanvas = dynamic(() => import('./ModelCanvas'), {
   ),
 })
 
-export default function ViewerIsland() {
-  return <ModelCanvas />
+export default function ViewerIsland({ modelUrl }: { modelUrl?: string }) {
+  return <ModelCanvas modelUrl={modelUrl} />
 }

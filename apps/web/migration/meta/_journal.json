@@ -15,6 +15,20 @@
       "when": 1796671975531,
       "tag": "0001_add_generating_status_and_presets",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796673845545,
+      "tag": "0002_add_worker_conversion_results",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796674234600,
+      "tag": "0003_status_constraint_compatibility",
+      "breakpoints": true
     }
   ]
 }

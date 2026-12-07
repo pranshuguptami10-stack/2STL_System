@@ -5,8 +5,8 @@ import { Environment, OrbitControls, Stage, useGLTF } from '@react-three/drei'
 import { Suspense } from 'react'
 import type { Group } from 'three'
 
-function SampleModel() {
-  const { scene } = useGLTF('/sample.glb')
+function SceneModel({ modelUrl }: { modelUrl: string }) {
+  const { scene } = useGLTF(modelUrl)
   return <primitive object={scene as Group} />
 }
 
@@ -19,7 +19,9 @@ function SceneFallback() {
   )
 }
 
-export default function ModelCanvas() {
+export default function ModelCanvas({ modelUrl }: { modelUrl?: string }) {
+  const activeModelUrl = modelUrl || '/sample.glb'
+
   return (
     <Canvas
       className="model-canvas"
@@ -32,8 +34,8 @@ export default function ModelCanvas() {
       <ambientLight intensity={0.35} />
       <Environment preset="studio" />
       <Suspense fallback={<SceneFallback />}>
-        <Stage adjustCamera intensity={0.8} shadows="contact">
-          <SampleModel />
+        <Stage key={activeModelUrl} adjustCamera intensity={0.8} shadows="contact">
+          <SceneModel modelUrl={activeModelUrl} />
         </Stage>
       </Suspense>
       <OrbitControls makeDefault enableDamping dampingFactor={0.08} minDistance={2} maxDistance={12} />

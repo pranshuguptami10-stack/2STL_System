@@ -1,16 +1,25 @@
 import { createHash, createPublicKey, verify } from 'node:crypto'
 import { NextResponse } from 'next/server'
 import { and, eq } from 'drizzle-orm'
+import { z } from 'zod'
 import { jobRecords } from '../../../../db/schema'
+import { getWorkerWebhookSecret, readBoundedRequestBody, RequestBodyTooLargeError, verifyFalCallbackToken } from '../../../../../lib/webhook-auth'
 
 export const runtime = 'nodejs'
 export const maxDuration = 60
 
-const MAX_RESULT_BYTES = 250 * 1024 * 1024
+const MAX_WEBHOOK_BYTES = 2 * 1024 * 1024
 const MAX_CLOCK_SKEW_SECONDS = 5 * 60
 type FalPublicKey = { kty: 'OKP'; crv: 'Ed25519'; x: string }
 let cachedKeys: FalPublicKey[] = []
 let keysExpiresAt = 0
+
+const falPayloadSchema = z.object({
+  request_id: z.string().min(1),
+  status: z.enum(['OK', 'ERROR']),
+  payload: z.unknown().optional(),
+  error: z.string().optional(),
+})
 
 async function getFalPublicKeys() {
   if (cachedKeys.length && keysExpiresAt > Date.now()) return cachedKeys
@@ -45,7 +54,7 @@ async function isValidFalSignature(request: Request, rawBody: Uint8Array) {
       const publicKey = createPublicKey({ key: jwk, format: 'jwk' })
       if (verify(null, signedMessage, publicKey, signature)) return true
     } catch {
-      // Ignore unsupported or malformed keys while trying the remaining published keys.
+      // Ignore malformed or unsupported keys while trying the remaining keys.
     }
   }
   return false
@@ -67,103 +76,122 @@ function findGlbUrl(value: unknown): string | undefined {
   return undefined
 }
 
-async function readLimitedBody(response: Response) {
-  const declaredLength = Number(response.headers.get('content-length') || 0)
-  if (declaredLength > MAX_RESULT_BYTES) throw new Error('Generated GLB exceeds the 250 MB storage limit.')
-  if (!response.body) throw new Error('Generated GLB response has no content.')
-  const reader = response.body.getReader()
-  const parts: Uint8Array[] = []
-  let size = 0
-  while (true) {
-    const { done, value } = await reader.read()
-    if (done) break
-    size += value.byteLength
-    if (size > MAX_RESULT_BYTES) {
-      await reader.cancel()
-      throw new Error('Generated GLB exceeds the 250 MB storage limit.')
-    }
-    parts.push(value)
-  }
-  const output = new Uint8Array(size)
-  let offset = 0
-  for (const part of parts) {
-    output.set(part, offset)
-    offset += part.byteLength
-  }
-  return output
+function getWorkerConfiguration() {
+  const workerUrl = process.env.MESH_WORKER_URL?.trim()
+  const appUrl = process.env.APP_URL?.trim()
+  if (!workerUrl || !appUrl) throw new Error('MESH_WORKER_URL and APP_URL are required for conversion dispatch.')
+  const workerEndpoint = new URL(`${workerUrl.replace(/\/+$/, '')}/convert`)
+  const callbackUrl = new URL('/api/webhooks/worker', appUrl)
+  return { workerEndpoint, callbackUrl }
 }
 
 export async function POST(request: Request) {
-  if (Number(request.headers.get('content-length') || 0) > 2 * 1024 * 1024) {
-    return NextResponse.json({ error: 'Webhook payload is too large.' }, { status: 413 })
-  }
-  const rawBody = new Uint8Array(await request.arrayBuffer())
-  if (rawBody.byteLength > 2 * 1024 * 1024) return NextResponse.json({ error: 'Webhook payload is too large.' }, { status: 413 })
-  let validSignature: boolean
+  const url = new URL(request.url)
+  const jobId = url.searchParams.get('jobId')
+  if (!jobId || !url.searchParams.has('token')) return NextResponse.json({ error: 'Webhook token is missing.' }, { status: 401 })
+
+  let tokenIsValid: boolean
   try {
-    validSignature = await isValidFalSignature(request, rawBody)
+    tokenIsValid = verifyFalCallbackToken(request, jobId)
+  } catch (error) {
+    console.error('Fal webhook secret is unavailable', error)
+    return NextResponse.json({ error: 'Webhook authentication is not configured.' }, { status: 503 })
+  }
+  if (!tokenIsValid) return NextResponse.json({ error: 'Invalid webhook token.' }, { status: 401 })
+
+  const contentLength = Number(request.headers.get('content-length') || 0)
+  if (contentLength > MAX_WEBHOOK_BYTES) return NextResponse.json({ error: 'Webhook payload is too large.' }, { status: 413 })
+  let rawBody: Uint8Array
+  try {
+    rawBody = await readBoundedRequestBody(request, MAX_WEBHOOK_BYTES)
+  } catch (error) {
+    if (error instanceof RequestBodyTooLargeError) return NextResponse.json({ error: 'Webhook payload is too large.' }, { status: 413 })
+    return NextResponse.json({ error: 'Could not read webhook payload.' }, { status: 400 })
+  }
+
+  let signatureIsValid: boolean
+  try {
+    signatureIsValid = await isValidFalSignature(request, rawBody)
   } catch (error) {
     console.error('Could not verify fal webhook signature', error)
     return NextResponse.json({ error: 'Webhook signature verification is temporarily unavailable.' }, { status: 503 })
   }
-  if (!validSignature) return NextResponse.json({ error: 'Invalid fal webhook signature.' }, { status: 401 })
+  if (!signatureIsValid) return NextResponse.json({ error: 'Invalid fal webhook signature.' }, { status: 401 })
 
-  let payload: { request_id?: unknown; status?: unknown; payload?: unknown; error?: unknown }
+  let rawPayload: unknown
   try {
-    const decoded: unknown = JSON.parse(new TextDecoder().decode(rawBody))
-    if (!decoded || typeof decoded !== 'object' || Array.isArray(decoded)) throw new Error('Webhook body must be an object.')
-    payload = decoded
+    rawPayload = JSON.parse(new TextDecoder().decode(rawBody))
   } catch {
     return NextResponse.json({ error: 'Webhook body must be valid JSON.' }, { status: 400 })
   }
-  const headerRequestId = request.headers.get('x-fal-webhook-request-id')
-  if (typeof payload.request_id !== 'string' || payload.request_id !== headerRequestId || !['OK', 'ERROR'].includes(String(payload.status))) {
-    return NextResponse.json({ error: 'Webhook request ID or status is invalid.' }, { status: 400 })
+  const parsedPayload = falPayloadSchema.safeParse(rawPayload)
+  if (!parsedPayload.success) return NextResponse.json({ error: 'Webhook body is invalid.' }, { status: 400 })
+  const payload = parsedPayload.data
+  if (payload.request_id !== request.headers.get('x-fal-webhook-request-id')) {
+    return NextResponse.json({ error: 'Webhook request ID does not match its signature headers.' }, { status: 400 })
   }
 
   try {
     const { db } = await import('../../../../../lib/db')
     const [job] = await db.select().from(jobRecords).where(eq(jobRecords.falRequestId, payload.request_id)).limit(1)
-    if (!job) return NextResponse.json({ error: 'No job matches this fal request.' }, { status: 404 })
-    if (job.status !== 'generating') return NextResponse.json({ received: true, duplicate: true })
-    const [claimed] = await db.update(jobRecords)
-      .set({ status: 'processing' })
-      .where(and(eq(jobRecords.id, job.id), eq(jobRecords.status, 'generating')))
-      .returning({ id: jobRecords.id })
-    if (!claimed) return NextResponse.json({ received: true, duplicate: true })
+    if (!job || job.id !== jobId) return NextResponse.json({ error: 'No job matches this fal request.' }, { status: 404 })
 
     if (payload.status === 'ERROR') {
-      const reason = typeof payload.error === 'string' ? payload.error : 'fal.ai generation failed.'
-      await db.update(jobRecords).set({ status: 'failed', errorMessage: reason.slice(0, 1000) }).where(eq(jobRecords.id, job.id))
+      if (job.status === 'generating') {
+        await db.update(jobRecords)
+          .set({ status: 'failed', errorMessage: (payload.error || 'fal.ai generation failed.').slice(0, 1000) })
+          .where(and(eq(jobRecords.id, job.id), eq(jobRecords.status, 'generating')))
+      }
       return NextResponse.json({ received: true })
     }
 
-    const modelUrl = findGlbUrl(payload.payload)
-    if (!modelUrl) throw new Error('fal webhook completed without a GLB model URL.')
-    const parsedModelUrl = new URL(modelUrl)
-    if (parsedModelUrl.protocol !== 'https:') throw new Error('fal returned an invalid model URL.')
-    const modelResponse = await fetch(parsedModelUrl, { signal: AbortSignal.timeout(45_000) })
-    if (!modelResponse.ok) throw new Error(`Could not download fal model (HTTP ${modelResponse.status}).`)
-    const modelBytes = await readLimitedBody(modelResponse)
-    if (modelBytes.byteLength < 12 || String.fromCharCode(...modelBytes.slice(0, 4)) !== 'glTF') {
-      throw new Error('fal result is not a valid binary GLB model.')
-    }
-    const outputModelKey = `jobs/${job.id}/output/model.glb`
-    const { putPrivateObject } = await import('../../../../../lib/storage')
-    await putPrivateObject({ objectKey: outputModelKey, contentType: 'model/gltf-binary', body: modelBytes })
-    await db.update(jobRecords).set({ status: 'completed', outputModelKey, completedAt: new Date() }).where(eq(jobRecords.id, job.id))
-    return NextResponse.json({ received: true })
-  } catch (error) {
-    console.error('Failed to process fal webhook', error)
-    const message = error instanceof Error ? error.message : 'Failed to process generated model.'
+    const glbUrl = findGlbUrl(payload.payload)
+    let validGlbUrl = false
     try {
-      const { db } = await import('../../../../../lib/db')
-      await db.update(jobRecords)
-        .set({ status: 'failed', errorMessage: message.slice(0, 1000) })
-        .where(eq(jobRecords.falRequestId, String(payload.request_id)))
-    } catch (updateError) {
-      console.error('Failed to mark job as failed after fal webhook error', updateError)
+      validGlbUrl = Boolean(glbUrl) && new URL(glbUrl!).protocol === 'https:'
+    } catch {
+      validGlbUrl = false
     }
-    return NextResponse.json({ error: 'Could not process generated model.' }, { status: 500 })
+    if (!validGlbUrl || !glbUrl) {
+      if (job.status === 'generating') {
+        await db.update(jobRecords)
+          .set({ status: 'failed', errorMessage: 'fal result did not include a valid HTTPS GLB URL.' })
+          .where(and(eq(jobRecords.id, job.id), eq(jobRecords.status, 'generating')))
+      }
+      return NextResponse.json({ error: 'fal result must include an HTTPS GLB URL.' }, { status: 422 })
+    }
+
+    if (job.status !== 'converting') {
+      if (job.status !== 'generating') return NextResponse.json({ received: true, duplicate: true })
+      const [claimed] = await db.update(jobRecords)
+        .set({ status: 'converting', errorMessage: null })
+        .where(and(eq(jobRecords.id, job.id), eq(jobRecords.status, 'generating')))
+        .returning({ id: jobRecords.id })
+      if (!claimed) return NextResponse.json({ received: true, duplicate: true })
+    }
+
+    const { workerEndpoint, callbackUrl } = getWorkerConfiguration()
+    const workerSecret = getWorkerWebhookSecret()
+    const response = await fetch(workerEndpoint, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${workerSecret}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ jobId: job.id, glbUrl, preset: job.preset, callbackUrl: callbackUrl.toString() }),
+      signal: AbortSignal.timeout(15_000),
+    })
+    if (!response.ok) {
+      const detail = (await response.text()).slice(0, 500)
+      await db.update(jobRecords)
+        .set({ errorMessage: `Mesh worker dispatch failed (${response.status}): ${detail}`.slice(0, 1000) })
+        .where(and(eq(jobRecords.id, job.id), eq(jobRecords.status, 'converting')))
+      return NextResponse.json({ error: 'Mesh worker did not accept the conversion request.' }, { status: 503 })
+    }
+    await db.update(jobRecords).set({ errorMessage: null }).where(eq(jobRecords.id, job.id))
+    return NextResponse.json({ received: true, status: 'converting' })
+  } catch (error) {
+    console.error('Failed to dispatch fal result to mesh worker', error)
+    return NextResponse.json({ error: 'Could not dispatch mesh conversion.' }, { status: 503 })
   }
 }

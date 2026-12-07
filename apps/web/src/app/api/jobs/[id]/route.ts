@@ -17,6 +17,8 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
       id: jobRecords.id,
       status: jobRecords.status,
       preset: jobRecords.preset,
+      assets: jobRecords.assets,
+      metadata: jobRecords.metadata,
       outputModelKey: jobRecords.outputModelKey,
       errorMessage: jobRecords.errorMessage,
       createdAt: jobRecords.createdAt,
@@ -25,10 +27,11 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
     }).from(jobRecords).where(eq(jobRecords.id, parsed.data.id)).limit(1)
 
     if (!job) return NextResponse.json({ error: 'Job not found.' }, { status: 404 })
-    const outputUrl = job.outputModelKey
-      ? await (await import('../../../../../lib/storage')).createPresignedDownload(job.outputModelKey)
-      : null
-    return NextResponse.json({ ...job, outputUrl })
+    const assets = { ...job.assets }
+    if (job.outputModelKey && !assets.glbUrl) {
+      assets.glbUrl = await (await import('../../../../../lib/storage')).createPresignedDownload(job.outputModelKey)
+    }
+    return NextResponse.json({ ...job, assets, outputUrl: assets.glbUrl ?? null })
   } catch (error) {
     console.error('Failed to read conversion job', error)
     return NextResponse.json({ error: 'Could not read job status.' }, { status: 503 })

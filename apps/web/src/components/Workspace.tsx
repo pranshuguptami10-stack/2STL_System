@@ -8,10 +8,15 @@ import {
 } from 'lucide-react'
 import ViewerIsland from './ViewerIsland'
 import ImageUploader from '../../components/ImageUploader'
+import JobProgressStepper from './JobProgressStepper'
+import { useJobPolling } from '../hooks/useJobPolling'
 
 export default function Workspace() {
   const [threshold, setThreshold] = useState(142)
   const [thickness, setThickness] = useState(4)
+  const [activeJobId, setActiveJobId] = useState<string | null>(null)
+  const { job, isPolling, networkError, error } = useJobPolling(activeJobId)
+  const modelUrl = job?.status === 'READY' ? job.assets.glbUrl : undefined
 
   return (
     <main className="studio-shell">
@@ -39,7 +44,7 @@ export default function Workspace() {
 
           <section className="control-section">
             <div className="section-title"><span className="section-index">01</span><div><h2>Source image</h2><p>Start with a clear silhouette</p></div><ChevronDown size={15} /></div>
-            <ImageUploader />
+            <ImageUploader onJobCreated={setActiveJobId} />
           </section>
 
           <section className="control-section">
@@ -71,10 +76,11 @@ export default function Workspace() {
 
         <section className="viewport-panel" aria-label="3D model preview">
           <div className="viewport-topline"><div className="viewport-label"><span className="live-mark" /> MODEL PREVIEW</div><div className="viewport-tools"><button className="view-chip active"><Box size={13} /> Solid</button><button className="view-chip"><ScanLine size={13} /> Wireframe</button><span className="tool-separator" /><button className="icon-button" aria-label="View settings"><SlidersHorizontal size={15} /></button></div></div>
-          <ViewerIsland />
-          <div className="viewport-caption"><span><Move3D size={13} /> Drag to orbit <i /> Scroll to zoom</span><span className="sample-indicator"><span /> Sample model loaded</span></div>
+          <ViewerIsland modelUrl={modelUrl} />
+          {job && <JobProgressStepper job={job} isPolling={isPolling} networkError={networkError} error={error} />}
+          <div className="viewport-caption"><span><Move3D size={13} /> Drag to orbit <i /> Scroll to zoom</span><span className="sample-indicator"><span /> {modelUrl ? 'Generated model loaded' : 'Sample model loaded'}</span></div>
           <div className="viewport-bottom"><div className="orientation"><span className="axis x-axis">X</span><span className="axis y-axis">Y</span><span className="axis z-axis">Z</span><span className="axis-origin" /></div><div className="scene-status"><span>Perspective</span><i /><span>Studio lighting</span><i /><span>Grid: 10 mm</span></div></div>
-          <div className="empty-state-card"><div className="empty-state-icon"><ImagePlus size={16} /></div><span><strong>Your workspace is ready</strong><small>Upload an image to begin shaping your model.</small></span><button onClick={() => document.querySelector<HTMLInputElement>('.image-uploader input[type="file"]')?.click()}>Upload image <ChevronRight size={14} /></button></div>
+          {!activeJobId && <div className="empty-state-card"><div className="empty-state-icon"><ImagePlus size={16} /></div><span><strong>Your workspace is ready</strong><small>Upload an image to begin shaping your model.</small></span><button onClick={() => document.querySelector<HTMLInputElement>('.image-uploader input[type="file"]')?.click()}>Upload image <ChevronRight size={14} /></button></div>}
         </section>
       </div>
     </main>

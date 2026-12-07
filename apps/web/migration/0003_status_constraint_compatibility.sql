@@ -1,0 +1,3 @@
+ALTER TABLE "job_records" DROP CONSTRAINT "job_records_completed_at_consistent";--> statement-breakpoint
+ALTER TABLE "job_records" ADD CONSTRAINT "job_records_completed_at_consistent" CHECK (("job_records"."status"::text in ('completed', 'ready')) = ("job_records"."completed_at" is not null));--> statement-breakpoint
+ALTER TABLE "job_records" ADD CONSTRAINT "job_records_ready_has_glb" CHECK ("job_records"."status"::text <> 'ready' or "job_records"."assets"->>'glbUrl' is not null);

@@ -5,6 +5,7 @@ import { eq } from 'drizzle-orm'
 import { z } from 'zod'
 import { jobPresets } from '@image2print/shared'
 import { jobRecords } from '../../../db/schema'
+import { createFalCallbackToken } from '../../../../lib/webhook-auth'
 
 export const runtime = 'nodejs'
 export const maxDuration = 60
@@ -24,10 +25,12 @@ const uploadSchema = z.object({
 
 const MODEL_ID = process.env.FAL_MODEL_ID?.trim() || 'hitem3d/hi3d/v3.0/image-to-3d'
 
-function getWebhookUrl() {
+function getWebhookUrl(jobId: string) {
   const appUrl = process.env.APP_URL?.trim()
   if (!appUrl) throw new Error('APP_URL is required to configure the fal webhook.')
   const webhook = new URL('/api/webhooks/fal', appUrl)
+  webhook.searchParams.set('jobId', jobId)
+  webhook.searchParams.set('token', createFalCallbackToken(jobId))
   if (process.env.NODE_ENV === 'production' && webhook.protocol !== 'https:') {
     throw new Error('APP_URL must use HTTPS in production.')
   }
@@ -104,7 +107,7 @@ export async function POST(request: Request) {
         enable_texture: preset === 'game_asset',
         enable_pbr: preset === 'game_asset',
       },
-      webhookUrl: getWebhookUrl(),
+      webhookUrl: getWebhookUrl(jobId),
     })
     await db.update(jobRecords)
       .set({ falRequestId: submission.request_id, status: 'generating' })

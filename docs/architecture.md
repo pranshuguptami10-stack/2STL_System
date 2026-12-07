@@ -9,7 +9,7 @@ Image2Print currently contains three related but independent applications. Only 
 | Root Vite app (`src/`) | Prepare a 2D image, generate an extruded mesh in the browser, preview it, and export STL/OBJ. | Uses browser canvas, local model inference, Three.js, and LocalStorage. It does not call the backend services. |
 | Next.js app (`apps/web/`) | Workspace shell, PostgreSQL job records, S3-compatible storage, and fal.ai job submission. | Has its own uploader and 3D viewer. It does not currently invoke the mesh worker. |
 | Shared types (`packages/shared/`) | Job status and preset contracts shared by the web app and Drizzle schema. | Does not contain browser converter geometry types. |
-| Mesh worker (`services/mesh-worker/`) | GLB repair, print normalization, OBJ/STL export, and Blender-based FBX conversion. | Runs as a standalone FastAPI service and is not called by either UI. |
+| Mesh worker (`services/mesh-worker/`) | GLB repair, print normalization, OBJ/STL export, and Blender-based FBX conversion. | Runs as a standalone FastAPI service. The Next.js job flow now dispatches to a configurable `/convert` service and accepts authenticated callbacks; the checked-in FastAPI service still needs that orchestration contract implemented. |
 
 ## Main data flows
 
@@ -27,4 +27,4 @@ The standalone worker accepts GLB uploads. OBJ/STL routes repair supported holes
 
 ## Production integration boundary
 
-The Next.js service and mesh worker are not connected: completed fal jobs are stored as GLB files, but no worker dispatch or output handoff exists yet. The root converter also does not create cloud jobs. Keep these boundaries explicit in product copy until an orchestration layer connects them.
+The Next.js service now authenticates fal callbacks, dispatches successful GLB URLs to `${MESH_WORKER_URL}/convert`, and accepts worker asset URLs and metadata at `/api/webhooks/worker`. The checked-in FastAPI worker does not yet implement that `/convert` callback contract; the web flow needs Dev C's compatible worker deployment. The root Vite converter still does not create cloud jobs.
