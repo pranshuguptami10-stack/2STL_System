@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   Box, ChevronDown, ChevronRight, CircleHelp, ImagePlus,
   Layers3, Move3D, PanelLeftClose, RotateCcw, ScanLine, SlidersHorizontal,
@@ -9,6 +9,7 @@ import {
 import ViewerIsland from './ViewerIsland'
 import ImageUploader from '../../components/ImageUploader'
 import JobProgressStepper from './JobProgressStepper'
+import ExportPanel from '../../components/ExportPanel'
 import { useJobPolling } from '../hooks/useJobPolling'
 
 interface RecentJobSummary {
@@ -22,9 +23,21 @@ export default function Workspace() {
   const [threshold, setThreshold] = useState(142)
   const [thickness, setThickness] = useState(4)
   const [activeJobId, setActiveJobId] = useState<string | null>(null)
+  const [exportOpen, setExportOpen] = useState(false)
+  const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null)
+  const toastTimeout = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [recentJobs, setRecentJobs] = useState<RecentJobSummary[]>([])
-  const { job, isPolling, networkError, error } = useJobPolling(activeJobId)
+  const { job, isPolling, networkError, error, restartPolling } = useJobPolling(activeJobId)
   const modelUrl = job?.status === 'READY' ? job.assets.glbUrl : undefined
+
+  const notify = (message: string, type: 'success' | 'error') => {
+    setToast({ message, type })
+    if (toastTimeout.current) clearTimeout(toastTimeout.current)
+    toastTimeout.current = setTimeout(() => setToast(null), 3600)
+  }
+
+  useEffect(() => () => { if (toastTimeout.current) clearTimeout(toastTimeout.current) }, [])
+  useEffect(() => { if (job?.status === 'FAILED') setExportOpen(true) }, [job?.status])
 
   useEffect(() => {
     let cancelled = false
@@ -50,7 +63,9 @@ export default function Workspace() {
         <div className="topbar-actions">
           <button className="icon-button" aria-label="Help"><CircleHelp size={17} /></button>
           <button className="button button-subtle"><RotateCcw size={14} /> Reset</button>
-          <button className="button button-primary" disabled><Layers3 size={15} /> Export model</button>
+          <button className="button button-primary" disabled={!job || (job.status !== 'READY' && job.status !== 'FAILED')} onClick={() => setExportOpen(true)}>
+            <Layers3 size={15} /> {job?.status === 'FAILED' ? 'Review failed job' : 'Export model'}
+          </button>
           <button className="avatar" aria-label="Account">JD</button>
         </div>
       </header>
@@ -110,6 +125,15 @@ export default function Workspace() {
           <div className="viewport-topline"><div className="viewport-label"><span className="live-mark" /> MODEL PREVIEW</div><div className="viewport-tools"><button className="view-chip active"><Box size={13} /> Solid</button><button className="view-chip"><ScanLine size={13} /> Wireframe</button><span className="tool-separator" /><button className="icon-button" aria-label="View settings"><SlidersHorizontal size={15} /></button></div></div>
           <ViewerIsland modelUrl={modelUrl} />
           {job && <JobProgressStepper job={job} isPolling={isPolling} networkError={networkError} error={error} />}
+          {exportOpen && job && (job.status === 'READY' || job.status === 'FAILED') && (
+            <ExportPanel
+              job={job}
+              onClose={() => setExportOpen(false)}
+              onNotify={notify}
+              onRetryStarted={(jobId) => { setExportOpen(false); if (jobId === activeJobId) restartPolling(); else setActiveJobId(jobId) }}
+            />
+          )}
+          {toast && <div className={`toast-notification toast-${toast.type}`} role={toast.type === 'error' ? 'alert' : 'status'} aria-live={toast.type === 'error' ? 'assertive' : 'polite'}>{toast.message}</div>}
           <div className="viewport-caption"><span><Move3D size={13} /> Drag to orbit <i /> Scroll to zoom</span><span className="sample-indicator"><span /> {modelUrl ? 'Generated model loaded' : 'Sample model loaded'}</span></div>
           <div className="viewport-bottom"><div className="orientation"><span className="axis x-axis">X</span><span className="axis y-axis">Y</span><span className="axis z-axis">Z</span><span className="axis-origin" /></div><div className="scene-status"><span>Perspective</span><i /><span>Studio lighting</span><i /><span>Grid: 10 mm</span></div></div>
           {!activeJobId && <div className="empty-state-card"><div className="empty-state-icon"><ImagePlus size={16} /></div><span><strong>Your workspace is ready</strong><small>Upload an image to begin shaping your model.</small></span><button onClick={() => document.querySelector<HTMLInputElement>('.image-uploader input[type="file"]')?.click()}>Upload image <ChevronRight size={14} /></button></div>}

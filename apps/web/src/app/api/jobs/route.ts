@@ -1,12 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import { NextResponse } from 'next/server'
-import { fal } from '@fal-ai/client'
 import { desc, eq } from 'drizzle-orm'
 import { z } from 'zod'
 import { jobPresets } from '@image2print/shared'
 import { jobRecords } from '../../../db/schema'
-import { createFalCallbackToken } from '../../../../lib/webhook-auth'
 import { getBrowserSessionId, setBrowserSessionCookie } from '../../../../lib/job-session'
+import { submitFalJob } from '../../../../lib/fal-jobs'
 
 export const runtime = 'nodejs'
 export const maxDuration = 60
@@ -23,8 +22,6 @@ const uploadSchema = z.object({
     .refine((file) => acceptedMimeTypes.includes(file.type as (typeof acceptedMimeTypes)[number]), 'Upload a PNG, JPG, or WebP image.'),
   preset: z.enum(jobPresets).default('3d_print'),
 })
-
-const MODEL_ID = process.env.FAL_MODEL_ID?.trim() || 'hitem3d/hi3d/v3.0/image-to-3d'
 
 export async function GET(request: Request) {
   const browserSessionId = getBrowserSessionId(request)
@@ -60,18 +57,6 @@ export async function GET(request: Request) {
     console.error('Failed to list recent conversion jobs', error)
     return NextResponse.json({ error: 'Could not list recent jobs.' }, { status: 503, headers: { 'Cache-Control': 'private, no-store' } })
   }
-}
-
-function getWebhookUrl(jobId: string) {
-  const appUrl = process.env.APP_URL?.trim()
-  if (!appUrl) throw new Error('APP_URL is required to configure the fal webhook.')
-  const webhook = new URL('/api/webhooks/fal', appUrl)
-  webhook.searchParams.set('jobId', jobId)
-  webhook.searchParams.set('token', createFalCallbackToken(jobId))
-  if (process.env.NODE_ENV === 'production' && webhook.protocol !== 'https:') {
-    throw new Error('APP_URL must use HTTPS in production.')
-  }
-  return webhook.toString()
 }
 
 export async function POST(request: Request) {
@@ -133,23 +118,7 @@ export async function POST(request: Request) {
   }
 
   try {
-    const falKey = process.env.FAL_KEY?.trim()
-    if (!falKey) throw new Error('FAL_KEY is not configured.')
-    const storage = await import('../../../../lib/storage')
-    const imageUrl = await storage.createPresignedDownload(inputImageKey, 3600)
-    fal.config({ credentials: falKey })
-    const submission = await fal.queue.submit(MODEL_ID, {
-      input: {
-        image_url: imageUrl,
-        export_format: 'glb',
-        model: 'hi3dv3.0',
-        resolution: preset === 'game_asset' ? '2048quality' : '2048master',
-        face_count: preset === 'game_asset' ? 2_000_000 : 5_000_000,
-        enable_texture: preset === 'game_asset',
-        enable_pbr: preset === 'game_asset',
-      },
-      webhookUrl: getWebhookUrl(jobId),
-    })
+    const submission = await submitFalJob(jobId, preset, inputImageKey)
     await db.update(jobRecords)
       .set({ falRequestId: submission.request_id, status: 'generating' })
       .where(eq(jobRecords.id, jobId))

@@ -37,14 +37,15 @@ Send an HTTP `POST` to `callbackUrl`, with `Authorization: Bearer <WEBHOOK_SECRE
     "units": "mm",
     "dimensionsMm": { "x": 100.0, "y": 75.0, "z": 50.0 },
     "watertight": true,
-    "printabilityWarnings": []
+    "printabilityWarnings": [],
+    "assetSizesBytes": { "glb": 1835000, "fbx": 2100000 }
   }
 }
 ```
 
 `assets.glbUrl` is required for `READY`; other `*Url` entries are optional and must be valid URLs. In production, artifact URLs must use HTTPS and be readable by the browser for preview/download. Metadata must be JSON and at most 64 KiB.
 
-The worker should include the final measured `dimensionsMm`, `watertight` result, and any `printabilityWarnings` in metadata when available. Warnings may include remaining boundary/non-manifold edges or sampled thin walls; they do not replace the app's job status.
+The worker should include the final measured `dimensionsMm`, `watertight` result, and any `printabilityWarnings` in metadata when available. Warnings may include remaining boundary/non-manifold edges or sampled thin walls; they do not replace the app's job status. Optional `assetSizesBytes` values let the export drawer show exact file sizes when browser access to artifact `Content-Length` is unavailable.
 
 For failure, send `{"jobId":"…","status":"FAILED","errorMessage":"…","metadata":{…}}`. The app records the error and marks the job failed. Return a 2xx response after the callback is accepted; repeated callbacks for an already completed job are acknowledged idempotently.
 

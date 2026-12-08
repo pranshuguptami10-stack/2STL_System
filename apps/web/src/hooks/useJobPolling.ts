@@ -10,7 +10,8 @@ export type JobUiStatus = 'QUEUED' | 'GENERATING' | 'PROCESSING' | 'READY' | 'FA
 export type PolledJob = {
   id: string
   status: JobUiStatus
-  assets: { glbUrl?: string }
+  assets: Record<string, string>
+  metadata: Record<string, unknown> | null
   errorMessage: string | null
   createdAt?: string
   updatedAt?: string
@@ -21,6 +22,7 @@ type JobApiResponse = {
   id: string
   status: string
   assets?: Record<string, string>
+  metadata?: Record<string, unknown> | null
   outputUrl?: string | null
   errorMessage?: string | null
   createdAt?: string
@@ -52,9 +54,11 @@ function normalizeJob(response: JobApiResponse): PolledJob {
   return {
     id: response.id,
     status,
-    assets: response.assets?.glbUrl
-      ? { glbUrl: response.assets.glbUrl }
-      : response.outputUrl ? { glbUrl: response.outputUrl } : {},
+    assets: {
+      ...(response.assets ?? {}),
+      ...(!response.assets?.glbUrl && response.outputUrl ? { glbUrl: response.outputUrl } : {}),
+    },
+    metadata: response.metadata ?? null,
     errorMessage: response.errorMessage ?? null,
     createdAt: response.createdAt,
     updatedAt: response.updatedAt,
@@ -68,6 +72,7 @@ function isRetryableStatus(status: number) {
 
 /** Poll a job immediately, then every 2.5 seconds; network failures use capped exponential backoff. */
 export function useJobPolling(jobId: string | null) {
+  const [pollGeneration, setPollGeneration] = useState(0)
   const [state, setState] = useState<JobPollingState>({
     job: null,
     error: null,
@@ -88,7 +93,7 @@ export function useJobPolling(jobId: string | null) {
     let controller: AbortController | undefined
 
     setState({
-      job: { id: jobId, status: 'QUEUED', assets: {}, errorMessage: null },
+      job: { id: jobId, status: 'QUEUED', assets: {}, metadata: null, errorMessage: null },
       error: null,
       networkError: null,
       isPolling: true,
@@ -154,7 +159,7 @@ export function useJobPolling(jobId: string | null) {
       if (timeoutId) clearTimeout(timeoutId)
       controller?.abort()
     }
-  }, [jobId])
+  }, [jobId, pollGeneration])
 
-  return state
+  return { ...state, restartPolling: () => setPollGeneration((generation) => generation + 1) }
 }

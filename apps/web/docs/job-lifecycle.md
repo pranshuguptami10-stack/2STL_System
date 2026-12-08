@@ -23,6 +23,7 @@ Apply database migrations before deploying; see [Database migrations](migrations
 | `POST /api/jobs` | Accepts multipart `image` and optional `preset`. Validates PNG/JPEG/WebP format, file signature, and the 10 MiB upload limit. Stores the image, creates a job, submits fal.ai work, and returns `{ "jobId": "…" }` with HTTP 202. |
 | `GET /api/jobs` | Returns `{ "jobs": [...] }` with up to ten newest jobs for the current browser-session cookie. Responses are private and not cached. |
 | `GET /api/jobs/[id]` | Returns one job's status, preset, asset URLs, metadata, timestamps, and any error. Unknown IDs return 404. |
+| `POST /api/jobs/[id]/retry` | Retries a failed job from the same browser session using its stored source image and original preset. Other statuses return 409. |
 | `POST /api/webhooks/fal` | Verifies fal.ai's ED25519 signature and the job-scoped callback token, then dispatches successful results to the worker. |
 | `POST /api/webhooks/worker` | Authenticates the worker bearer token, validates artifact URLs and metadata, and marks the job `ready` or `failed`. |
 
@@ -54,6 +55,8 @@ queued → generating → converting → ready
 The row is created as `queued`. Once fal.ai accepts the request, its request ID is stored and status becomes `generating`. A signed fal callback advances a successful job to `converting` and posts `{ jobId, glbUrl, preset, callbackUrl }` to `${MESH_WORKER_URL}/convert`. The worker callback stores artifact URLs and metadata, then sets `ready`; errors set `failed`.
 
 The `useJobPolling(jobId)` hook polls immediately, then every 2.5 seconds. Network/server errors use exponential backoff capped at 30 seconds, and polling stops at a terminal state. The viewer uses `assets.glbUrl` when the job is ready.
+
+When a job is ready, **Export model** opens a drawer with GLB, FBX, OBJ, and STL cards. The worker may provide any subset of those artifact URLs; unavailable formats are shown as not generated. File sizes come from `metadata.assetSizesBytes` when supplied, or from the artifact's exposed `Content-Length`. Failed jobs open the same drawer with a retry action.
 
 ## Integration boundary and limits
 
