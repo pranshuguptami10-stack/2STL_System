@@ -66,13 +66,14 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --system --gid 10001 meshworker \
     && useradd --system --uid 10001 --gid meshworker --create-home --home-dir /home/meshworker meshworker \
-    && mkdir -p /app /tmp/mesh-worker \
+    && mkdir -p /app/scripts /tmp/mesh-worker \
     && chown -R meshworker:meshworker /app /tmp/mesh-worker /home/meshworker
 
 COPY --from=python-deps /opt/venv /opt/venv
 COPY --from=blender-build /opt/blender /opt/blender
 WORKDIR /app
-COPY --chown=meshworker:meshworker main.py processor.py blender_export.py ./
+COPY --chown=meshworker:meshworker main.py processor.py blender_export.py storage.py ./
+COPY --chown=meshworker:meshworker scripts/verify_stl.py ./scripts/verify_stl.py
 
 USER 10001:10001
 EXPOSE 8000

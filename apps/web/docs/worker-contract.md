@@ -45,6 +45,15 @@ Send an HTTP `POST` to `callbackUrl`, with `Authorization: Bearer <WEBHOOK_SECRE
 
 `assets.glbUrl` is required for `READY`; other `*Url` entries are optional and must be valid URLs. In production, artifact URLs must use HTTPS and be readable by the browser for preview/download. Metadata must be JSON and at most 64 KiB.
 
+When the worker stores output files in S3, set download metadata on each
+object: `Content-Disposition: attachment; filename="model.{ext}"`. Use
+`model/gltf-binary` for GLB, `model/stl` for STL, and
+`application/octet-stream` for OBJ and FBX. The helper in
+`services/mesh-worker/storage.py` applies these values and returns `s3://`
+URIs; the worker must still provide HTTPS URLs in this callback, for example
+by creating presigned downloads. The checked-in worker exposes the helper but
+does not yet upload artifacts or implement `/convert`.
+
 The worker should include the final measured `dimensionsMm`, `watertight` result, and any `printabilityWarnings` in metadata when available. Warnings may include remaining boundary/non-manifold edges or sampled thin walls; they do not replace the app's job status. Optional `assetSizesBytes` values let the export drawer show exact file sizes when browser access to artifact `Content-Length` is unavailable.
 
 For failure, send `{"jobId":"…","status":"FAILED","errorMessage":"…","metadata":{…}}`. The app records the error and marks the job failed. Return a 2xx response after the callback is accepted; repeated callbacks for an already completed job are acknowledged idempotently.

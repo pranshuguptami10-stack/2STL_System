@@ -62,6 +62,16 @@ This installs the worker and its test tools. Use `python -m pytest -q` to run
 its tests. Blender must be available on `PATH` to exercise FBX export. For a
 container build and runtime setup, see the [mesh worker guide](../services/mesh-worker/README.md).
 
+To verify an exported STL for non-finite vertices and positive volume, run:
+
+```sh
+python scripts/verify_stl.py /path/to/model.stl
+```
+
+The worker's `storage.py` helper applies the S3 content type and attachment
+filename to GLB, OBJ, FBX, and STL uploads. Configure `S3_BUCKET` and AWS
+credentials before using it; see the [mesh worker guide](../services/mesh-worker/README.md#s3-artifact-uploads).
+
 ## Source map
 
 | Path | Responsibility |

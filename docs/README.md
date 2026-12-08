@@ -34,7 +34,7 @@ Choose the guide for the part of Image2Print you are using or changing.
 - [fal.ai smoke check](../apps/web/docs/fal-smoke-test.md): an explicit live
   provider request that may incur usage charges.
 - [Mesh worker](../services/mesh-worker/README.md): Docker, endpoints, mesh
-  repair, and export formats.
+  repair, S3 artifact metadata, and the STL verification CLI.
 
 ## Current integration boundary
 

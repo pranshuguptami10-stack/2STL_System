@@ -13,7 +13,7 @@ complete cloud conversion end to end.
 | Root Vite app (`src/`) | Prepare a 2D image, generate an extruded mesh in the browser, preview it, and export STL/OBJ. | Uses browser canvas, local model inference, Three.js, and LocalStorage. It does not call the backend services. |
 | Next.js app (`apps/web/`) | Workspace shell, PostgreSQL job records, S3-compatible storage, fal.ai job submission, and authenticated worker handoff. | Has its own uploader and 3D viewer. It dispatches generated GLBs to `${MESH_WORKER_URL}/convert` and accepts worker callbacks, but the checked-in worker does not yet implement that endpoint. |
 | Shared types (`packages/shared/`) | Job status and preset contracts shared by the web app and Drizzle schema. | Does not contain browser converter geometry types. |
-| Mesh worker (`services/mesh-worker/`) | GLB repair and inspection, print normalization, OBJ/STL export, and Blender-based FBX conversion. | Runs as a standalone FastAPI service. It exposes `/inspect` and direct export routes. The Next.js job flow dispatches to a configurable `/convert` service and accepts authenticated callbacks, but the checked-in worker still does not implement `/convert`. |
+| Mesh worker (`services/mesh-worker/`) | GLB repair and inspection, print normalization, OBJ/STL export, Blender-based FBX conversion, and S3 artifact upload helpers. | Runs as a standalone FastAPI service. It exposes `/inspect` and direct export routes. `storage.py` sets S3 content types and attachment filenames, but no current worker route invokes it. The checked-in worker still does not implement the Next.js `/convert` contract. |
 
 ## Main data flows
 
@@ -30,6 +30,12 @@ The first successful submission sets an HttpOnly browser-session cookie. `GET /a
 ### Mesh worker
 
 The standalone worker's `/inspect` route repairs and print-normalizes an uploaded GLB, then returns final millimeter dimensions and printability warnings. Repair removes duplicate/degenerate faces, welds close vertices, fills supported holes, and fixes winding. The warning array reports remaining boundary/non-manifold edges and sampled thin walls below 1 mm. OBJ/STL routes use the same repair path and reject meshes that remain non-watertight. The FBX route runs Blender headlessly to import GLB and export FBX with embedded image textures.
+
+The worker's `storage.py` helper uploads GLB, OBJ, FBX, and STL files with
+format-specific S3 `ContentType` and `ContentDisposition` metadata. The
+standalone routes still stream their exports directly; the helper awaits the
+future `/convert` upload workflow. `scripts/verify_stl.py` checks generated
+STL files for NaN/non-finite vertices and positive signed volume.
 
 ## Production integration boundary
 

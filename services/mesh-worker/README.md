@@ -76,6 +76,45 @@ edges and sampled wall thickness below 1 mm. Thin-wall checks sample 128
 surface points and require `rtree`; they are general estimates, not a
 material-specific print guarantee.
 
+## S3 artifact uploads
+
+`storage.py` provides `upload_artifact()` and `upload_artifacts()` for the
+worker's GLB, OBJ, FBX, and STL outputs. Each upload sets a format-specific
+`ContentType` and an attachment filename (`model.glb`, `model.obj`,
+`model.fbx`, or `model.stl`). GLB uses `model/gltf-binary`, STL uses
+`model/stl`, and OBJ/FBX use `application/octet-stream`.
+
+Configure `S3_BUCKET` and credentials through `S3_ACCESS_KEY_ID` /
+`S3_SECRET_ACCESS_KEY`, the standard AWS credential chain, or an attached
+runtime role. `S3_REGION` defaults to `us-east-1`; set `S3_ENDPOINT` for
+MinIO or another compatible service. Example for a future conversion flow:
+
+```python
+from storage import upload_artifacts
+
+urls = upload_artifacts(
+    {".glb": glb_path, ".obj": obj_path, ".fbx": fbx_path, ".stl": stl_path},
+    f"jobs/{job_id}/outputs",
+)
+```
+
+The helper returns `s3://` object URIs; the caller remains responsible for
+creating browser-accessible HTTPS URLs. The checked-in worker currently has no
+`/convert` orchestration or artifact-upload flow, so this helper is available
+for that integration but is not invoked by the direct download endpoints.
+
+## Verify an STL
+
+After generating an STL, use the CLI to check that it contains no NaN or
+infinite vertex coordinates and has positive finite signed volume:
+
+```sh
+python scripts/verify_stl.py /path/to/model.stl
+```
+
+It prints the vertex count and measured volume on success, and exits non-zero
+with a reason if the file is invalid.
+
 ## Development
 
 `processor.py` contains GLB loading, repair, print normalization, inspection,
