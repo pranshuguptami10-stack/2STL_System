@@ -1,22 +1,46 @@
 # Documentation
 
-Start with the guide for the part of Image2Print you are working on. The original browser converter now has mesh inspection controls in its Three.js viewer. The separate Next.js app submits preset-specific fal.ai jobs and tracks recent jobs by browser session. The FastAPI worker provides direct GLB inspection and export routes, but still needs the `/convert` orchestration endpoint to complete the cloud job pipeline.
+Choose the guide for the part of Image2Print you are using or changing.
 
-## Product and engineering
+## Using the browser converter
 
-- [User guide](user-guide.md): use the existing browser-based converter.
-- [Architecture](architecture.md): understand the repository parts and their boundaries.
-- [Production rebuild plan](production-plan.md): proposed architecture and delivery sequence for a unified production product.
-- [Proof-of-concept readiness](poc-readiness.md): implementation evidence, local build/test metrics, integration gaps, and flowchart.
-- [Developer guide](developer-guide.md): setup, commands, and links to engineering topics.
-- [Image processing](image-processing.md): crops, masks, local segmentation, and contours.
-- [Geometry and exports](geometry.md): mesh generation, validation, dimensions, and formats.
-- [Projects and errors](projects-and-errors.md): browser persistence and diagnostics.
+- [User guide](user-guide.md): topic index for preparing images, creating
+  models, using the viewer, exporting, and troubleshooting.
+- [Geometry and exports](geometry.md): model types, validation, dimensions,
+  file formats, and printability checks.
+- [Projects and errors](projects-and-errors.md): local project storage and
+  application diagnostics.
 
-## Services
+## Developing the project
 
-- [Web app overview](../apps/web/README.md)
-- [Job lifecycle and fal.ai](../apps/web/docs/job-lifecycle.md)
+- [Developer guide](developer-guide.md): setup, run commands, and source map.
+- [Architecture](architecture.md): how the browser converter, web workspace,
+  shared types, and worker fit together.
+- [Image processing](image-processing.md): crops, thresholding, local AI, and
+  contour generation.
+- [Production rebuild plan](production-plan.md): proposed future architecture,
+  clearly separated from the current implementation.
+- [Proof-of-concept readiness](poc-readiness.md): dated implementation
+  evidence and remaining integration work.
+
+## Web workspace and mesh service
+
+- [Next.js app overview](../apps/web/README.md)
+- [Job lifecycle and API](../apps/web/docs/job-lifecycle.md): presets, session
+  history, rate limiting, retries, and current integration limits.
+- [Worker callback contract](../apps/web/docs/worker-contract.md): expected
+  `/convert` request and authenticated result callback.
 - [Database migrations](../apps/web/docs/migrations.md)
-- [fal.ai CLI smoke test](../apps/web/docs/fal-smoke-test.md)
-- [Mesh worker](../services/mesh-worker/README.md)
+- [fal.ai smoke check](../apps/web/docs/fal-smoke-test.md): an explicit live
+  provider request that may incur usage charges.
+- [Mesh worker](../services/mesh-worker/README.md): Docker, endpoints, mesh
+  repair, and export formats.
+
+## Current integration boundary
+
+The browser converter works independently and exports locally. The Next.js
+workspace submits cloud jobs and tracks their status. The checked-in FastAPI
+worker accepts direct GLB uploads for inspection and export; it does not yet
+implement the web app's `/convert` orchestration endpoint. A compatible worker
+deployment is needed to complete that cloud flow. See the
+[architecture guide](architecture.md).

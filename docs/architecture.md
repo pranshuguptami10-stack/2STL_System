@@ -1,6 +1,10 @@
 # Project architecture
 
-Image2Print currently contains three related but independent applications. Only the original Vite converter is a complete user-facing conversion flow today.
+Image2Print has three related parts with separate runtime boundaries. The Vite
+converter is the complete local flow today: it takes an image, builds a model,
+and exports it. The Next.js workspace handles cloud job submission and model
+preview, but the checked-in mesh worker still lacks the endpoint that would
+complete cloud conversion end to end.
 
 ## Repository parts
 

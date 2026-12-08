@@ -1,60 +1,63 @@
 # Image2Print
 
-Image2Print is a multi-part image-to-3D project. The existing Vite browser converter keeps image preparation, geometry generation, preview, and STL/OBJ export on the device. The repository also includes a Next.js workspace shell in `apps/web`, shared job types in `packages/shared`, PostgreSQL/S3/fal.ai backend utilities for that web app, and a standalone FastAPI mesh worker in `services/mesh-worker`.
+Image2Print contains two separate ways to create and inspect 3D models:
 
-## Run locally
+- **Browser converter (`src/`)** — turns a prepared image silhouette into an
+  extruded model. Image processing, preview, and STL/OBJ export run in your
+  browser.
+- **Web workspace (`apps/web/`)** — submits image-to-3D jobs to fal.ai, keeps
+  recent jobs for the browser session, and displays generated GLB models.
+- **Mesh worker (`services/mesh-worker/`)** — repairs, inspects, and exports
+  uploaded GLB files with FastAPI, trimesh, and Blender.
+
+These are related projects, but they are not yet one connected workflow. The
+web workspace dispatches completed jobs to a `/convert` worker endpoint. The
+checked-in mesh worker currently provides direct inspection and export routes,
+but does not implement that orchestration endpoint. See the
+[architecture guide](docs/architecture.md) for details.
+
+## Run the browser converter
+
+From the repository root:
 
 ```sh
 npm ci
 npm run dev
 ```
 
-Open the local URL printed by Vite. Use `npm test` for tests and `npm run build` for a production build.
+Open the local URL printed by Vite. Upload a PNG, JPG/JPEG, or WebP image up to
+15 MB, prepare and approve its silhouette, set dimensions in millimeters or
+centimeters, then generate and inspect the model. The viewer includes wire,
+clay, and bounding-box controls. Validated models can be downloaded as STL or
+OBJ. Projects are saved in this browser's local storage.
 
-## Modules
+## Run the web workspace
+
+The standalone Next.js app has its own setup and service configuration. Start
+with the [web app guide](apps/web/README.md) and [job lifecycle guide](apps/web/docs/job-lifecycle.md).
+Submitting jobs requires PostgreSQL, S3-compatible storage, fal.ai credentials,
+and a reachable webhook URL. fal.ai requests may incur usage charges.
+
+## Run the mesh worker
+
+Use the [mesh worker guide](services/mesh-worker/README.md) for local setup,
+Docker build instructions, endpoints, and GLB repair behavior. FBX export uses
+headless Blender.
+
+## Repository map
 
 ```text
-src/
-  app/                 Application workflow and page composition
-  components/          Reusable viewer and error-dialog UI
-  features/
-    image-processing/  Canvas contours, local AI client, and segmentation worker
-    modeling/          Extrusion, profile generation, validation, STL-ready geometry
-    projects/          LocalStorage project persistence
-  shared/
-    errors/            Typed pipeline errors and diagnostics
-    types.ts           Shared application data types
-  main.tsx             React entry point
-  styles.css           Global application styling
-apps/web/               Next.js App Router shell, Drizzle schema, storage utilities, migrations
-packages/shared/        Shared job record contract
-services/mesh-worker/   FastAPI GLB repair, print normalization, and OBJ/STL/FBX export
-tests/
-  features/            Image, geometry, and project tests
-  shared/errors/       Pipeline error tests
-docs/                  User and developer guides
+src/                    Browser converter (Vite + React)
+apps/web/               Separate Next.js workspace and job API
+packages/shared/        Job and preset types shared with the web app
+services/mesh-worker/   FastAPI GLB inspection and export service
+tests/                  Browser converter tests
+docs/                   User guides and engineering documentation
 ```
 
-## Workflow
+## Documentation
 
-1. Upload a PNG, JPG/JPEG, or WebP image (up to 15 MB).
-2. Crop and prepare a silhouette using threshold controls or local AI.
-3. Set length, width, and extrusion thickness in mm or cm.
-4. Generate and inspect the model in the interactive Three.js viewport.
-5. Export validated binary STL or OBJ, or save the project locally.
-
-The converter is designed for clear, high-contrast silhouettes. Mesh validation checks edge incidence and winding, vertex fans, duplicate and degenerate faces, disconnected shells, self-intersections, orientation, and volume. STL coordinates are in millimeters; invalid meshes cannot be exported.
-
-## Guides
-
-- [Documentation index](./docs/README.md)
-- [User Guide](./docs/user-guide.md)
-- [Developer Guide](./docs/developer-guide.md)
-
-## Mesh worker
-
-The standalone FastAPI mesh processing service lives in [`services/mesh-worker`](./services/mesh-worker/README.md). It exposes `GET /health`, `POST /export/obj`, `POST /export/stl`, and `POST /export/fbx`; Blender must be installed for FBX conversion.
-
-## Next.js workspace
-
-The App Router shell and its database, object-storage, and fal.ai utilities live in [`apps/web`](./apps/web/README.md). Its viewer starts with `/sample.glb`; the backend utilities and mesh worker are separate parts and are not yet wired into the original browser converter.
+- [Documentation index](docs/README.md)
+- [User guide](docs/user-guide.md)
+- [Developer guide](docs/developer-guide.md)
+- [Project architecture](docs/architecture.md)

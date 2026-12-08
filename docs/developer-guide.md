@@ -1,15 +1,21 @@
 # Developer guide
 
-Use [the documentation index](README.md) to open focused engineering guides. This page covers repository setup and where to find the main code.
+Image2Print is a small monorepo with multiple apps and services. Start with
+the [architecture guide](architecture.md) if you are unsure which part to
+change. The browser converter, Next.js workspace, and mesh worker can be
+developed independently.
 
 ## Requirements
 
-- Node.js and npm for the root Vite app and `apps/web`.
-- Python 3.10 or newer for `services/mesh-worker`.
-- Blender on `PATH` to use the mesh worker's FBX endpoint.
-- PostgreSQL, S3-compatible object storage, a fal.ai API key, and a publicly reachable HTTPS URL to run the web job flow.
+- Node.js and npm for the Vite app and Next.js app.
+- Python 3.10 or newer for the mesh worker.
+- Blender on `PATH` for local FBX export, or use the worker's Docker image.
+- PostgreSQL, S3-compatible storage, fal.ai credentials, and a public HTTPS
+  callback URL for live cloud job processing.
 
-## Start the browser converter
+The cloud services are optional when working on the browser converter.
+
+## Browser converter
 
 From the repository root:
 
@@ -18,32 +24,62 @@ npm ci
 npm run dev
 ```
 
-Other root commands: `npm test`, `npm run build`, and `npm run preview`.
-
-## Start the Next.js app
-
-From `apps/web`, copy `.env.example` to `.env`, set the required service credentials, then run:
+Useful commands:
 
 ```sh
-npm ci
+npm test       # Run the browser converter tests
+npm run build  # Build the Vite app for production
+npm run preview
+```
+
+## Next.js workspace
+
+The workspace has its own package and environment file. From `apps/web`:
+
+```sh
+cp .env.example .env
+npm install
 npm run dev
 ```
 
-Run `npm run db:migrate` after configuring `DATABASE_URL`. See [job lifecycle](../apps/web/docs/job-lifecycle.md) and [database migrations](../apps/web/docs/migrations.md).
+Set the database, object storage, fal.ai, webhook, and worker values described
+in [the job lifecycle guide](../apps/web/docs/job-lifecycle.md). Apply database
+migrations with `npm run db:migrate`. See [migration notes](../apps/web/docs/migrations.md)
+before changing the schema.
 
-## Start the mesh worker
+## Mesh worker
 
-From `services/mesh-worker`, install `requirements.txt` into a Python environment and run `uvicorn main:app --reload`. Read the [mesh worker guide](../services/mesh-worker/README.md) for endpoints and Blender setup requirements.
+For local development, from `services/mesh-worker`:
+
+```sh
+python -m venv .venv
+# Activate .venv, then:
+pip install -r requirements-dev.txt
+uvicorn main:app --reload
+```
+
+This installs the worker and its test tools. Use `python -m pytest -q` to run
+its tests. Blender must be available on `PATH` to exercise FBX export. For a
+container build and runtime setup, see the [mesh worker guide](../services/mesh-worker/README.md).
 
 ## Source map
 
-- `src/app/` and `src/components/`: root browser workflow and UI.
-- `src/features/image-processing/`: crop, masks, contours, and local segmentation.
-- `src/features/modeling/`: extrusion, profile generation, and mesh validation.
-- `src/features/projects/`: LocalStorage project persistence.
-- `apps/web/src/app/`: Next.js pages and API routes.
-- `apps/web/src/db/` and `apps/web/lib/`: Drizzle schema, database, and object storage helpers.
-- `packages/shared/`: persisted job and preset types.
-- `services/mesh-worker/`: FastAPI routes, trimesh processor, and Blender script.
+| Path | Responsibility |
+| --- | --- |
+| `src/app/`, `src/components/` | Browser converter workflow and interface |
+| `src/features/image-processing/` | Image preparation, masks, contours, and local segmentation |
+| `src/features/modeling/` | Extrusion, profile generation, and mesh validation |
+| `src/features/projects/` | Browser-local project persistence |
+| `apps/web/src/app/` | Next.js pages and API routes |
+| `apps/web/src/db/`, `apps/web/lib/` | Database schema and storage helpers |
+| `packages/shared/` | Web job and preset types |
+| `services/mesh-worker/` | FastAPI routes, trimesh processing, and Blender export |
+| `docs/` | User guides and engineering notes |
 
-For deeper implementation notes, see [architecture](architecture.md), [image processing](image-processing.md), [geometry](geometry.md), and [projects and errors](projects-and-errors.md).
+## More detail
+
+- [Architecture and service boundaries](architecture.md)
+- [Image processing](image-processing.md)
+- [Geometry and exports](geometry.md)
+- [Projects and errors](projects-and-errors.md)
+- [Web API lifecycle](../apps/web/docs/job-lifecycle.md)
