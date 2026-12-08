@@ -54,6 +54,34 @@ npm run test:fal -- https://example.com/image.png
 
 Read the [smoke test guide](docs/fal-smoke-test.md) before running it.
 
+## End-to-end integration check
+
+`npm run test:e2e` concurrently submits five jobs (three `game_asset`, two
+`3d_print`), watches each database status transition, and verifies the ready
+job API response plus its GLB, FBX, OBJ, and STL download URLs. It uses
+`E2E_IMAGE_PATH` for a local PNG, JPG, or WebP fixture. The test needs a
+configured database, fal.ai, S3-compatible storage, and a deployed worker that
+implements the `/convert` callback contract.
+
+It can submit paid generations. The script refuses to run unless you set the
+explicit opt-in:
+
+```sh
+E2E_ALLOW_PAID_GENERATIONS=1 E2E_IMAGE_PATH=./fixtures/e2e.png npm run test:e2e
+```
+
+In PowerShell:
+
+```powershell
+$env:E2E_ALLOW_PAID_GENERATIONS = '1'
+$env:E2E_IMAGE_PATH = '.\fixtures\e2e.png'
+npm run test:e2e
+```
+
+Set `E2E_BASE_URL` to target another environment. `E2E_TIMEOUT_MS` and
+`E2E_POLL_INTERVAL_MS` can tune the completion deadline and state polling.
+See [the job lifecycle guide](docs/job-lifecycle.md) for the full setup.
+
 ## More guides
 
 - [Backend overview](docs/backend.md)

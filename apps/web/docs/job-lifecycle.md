@@ -69,3 +69,24 @@ When a job is ready, **Export model** opens a drawer with GLB, FBX, OBJ, and STL
 The checked-in FastAPI mesh worker exposes `/inspect`, `/export/obj`, `/export/stl`, and `/export/fbx`; it does not currently implement the web app's `/convert` orchestration and callback contract. A compatible worker deployment is required to complete the cloud job flow. See [Worker callback contract](worker-contract.md).
 
 The API has no account authentication, per-user quotas, or duplicate-submission idempotency key. fal.ai may retry callbacks, so the `/convert` worker must deduplicate by `jobId`. Keep credentials server-side and configure artifact hosting to allow browser access to returned assets.
+
+## End-to-end integration check
+
+Run `npm run test:e2e` from `apps/web` to submit five concurrent jobs across
+both presets. The script observes each database transition from `queued` to
+`generating`, `converting`, and `ready`, then checks that the job endpoint and
+all four artifact URLs return HTTP 200 with non-zero content sizes.
+
+Set `E2E_IMAGE_PATH` to a local PNG, JPG, or WebP fixture. The script reads
+`DATABASE_URL` and other service credentials from `.env`, uses `E2E_BASE_URL`
+or `http://localhost:3000`, and times out after 30 minutes by default. The
+deployed worker must implement `/convert` and make its S3 output URLs readable
+to the test process. Since each run submits five fal.ai generations, execution
+requires the explicit opt-in `E2E_ALLOW_PAID_GENERATIONS=1`.
+
+```sh
+E2E_ALLOW_PAID_GENERATIONS=1 E2E_IMAGE_PATH=./fixtures/e2e.png npm run test:e2e
+```
+
+In PowerShell, set `$env:E2E_ALLOW_PAID_GENERATIONS = '1'` and
+`$env:E2E_IMAGE_PATH = '.\fixtures\e2e.png'`, then run `npm run test:e2e`.
