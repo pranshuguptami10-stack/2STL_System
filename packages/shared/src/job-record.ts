@@ -14,6 +14,7 @@ export interface JobRecord {
   preset: JobPreset
   assets: JobAssets
   metadata: JobMetadata | null
+  browserSessionId: string | null
   inputImageKey: string
   outputModelKey: string | null
   falRequestId: string | null

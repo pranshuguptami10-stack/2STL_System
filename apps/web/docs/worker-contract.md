@@ -1,6 +1,6 @@
 # Mesh worker callback contract
 
-This is the handoff contract between the Next.js app and the independently maintained mesh worker. Implement the worker side at `${MESH_WORKER_URL}/convert` and send the final callback to the `callbackUrl` provided in the request.
+This is the handoff contract between the Next.js app and the independently maintained mesh worker. Implement the worker side at `${MESH_WORKER_URL}/convert` and send the final callback to the `callbackUrl` provided in the request. The checked-in FastAPI worker does not yet implement `/convert`; its `/inspect` endpoint is a separate direct-upload API and does not submit callbacks.
 
 ## App-to-worker request
 
@@ -34,12 +34,17 @@ Send an HTTP `POST` to `callbackUrl`, with `Authorization: Bearer <WEBHOOK_SECRE
   "metadata": {
     "manifold": true,
     "triangleCount": 24000,
-    "units": "mm"
+    "units": "mm",
+    "dimensionsMm": { "x": 100.0, "y": 75.0, "z": 50.0 },
+    "watertight": true,
+    "printabilityWarnings": []
   }
 }
 ```
 
 `assets.glbUrl` is required for `READY`; other `*Url` entries are optional and must be valid URLs. In production, artifact URLs must use HTTPS and be readable by the browser for preview/download. Metadata must be JSON and at most 64 KiB.
+
+The worker should include the final measured `dimensionsMm`, `watertight` result, and any `printabilityWarnings` in metadata when available. Warnings may include remaining boundary/non-manifold edges or sampled thin walls; they do not replace the app's job status.
 
 For failure, send `{"jobId":"…","status":"FAILED","errorMessage":"…","metadata":{…}}`. The app records the error and marks the job failed. Return a 2xx response after the callback is accepted; repeated callbacks for an already completed job are acknowledged idempotently.
 

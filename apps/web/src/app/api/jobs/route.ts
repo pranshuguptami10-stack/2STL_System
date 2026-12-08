@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import { NextResponse } from 'next/server'
 import { fal } from '@fal-ai/client'
-import { eq } from 'drizzle-orm'
+import { desc, eq } from 'drizzle-orm'
 import { z } from 'zod'
 import { jobPresets } from '@image2print/shared'
 import { jobRecords } from '../../../db/schema'
 import { createFalCallbackToken } from '../../../../lib/webhook-auth'
+import { getBrowserSessionId, setBrowserSessionCookie } from '../../../../lib/job-session'
 
 export const runtime = 'nodejs'
 export const maxDuration = 60
@@ -24,6 +25,42 @@ const uploadSchema = z.object({
 })
 
 const MODEL_ID = process.env.FAL_MODEL_ID?.trim() || 'hitem3d/hi3d/v3.0/image-to-3d'
+
+export async function GET(request: Request) {
+  const browserSessionId = getBrowserSessionId(request)
+  if (!browserSessionId) {
+    return NextResponse.json({ jobs: [] }, { headers: { 'Cache-Control': 'private, no-store' } })
+  }
+  try {
+    const { db } = await import('../../../../lib/db')
+    const jobs = await db.select({
+      id: jobRecords.id,
+      status: jobRecords.status,
+      preset: jobRecords.preset,
+      assets: jobRecords.assets,
+      metadata: jobRecords.metadata,
+      outputModelKey: jobRecords.outputModelKey,
+      errorMessage: jobRecords.errorMessage,
+      createdAt: jobRecords.createdAt,
+      updatedAt: jobRecords.updatedAt,
+      completedAt: jobRecords.completedAt,
+    }).from(jobRecords)
+      .where(eq(jobRecords.browserSessionId, browserSessionId))
+      .orderBy(desc(jobRecords.createdAt))
+      .limit(10)
+
+    const { createPresignedDownload } = await import('../../../../lib/storage')
+    const recentJobs = await Promise.all(jobs.map(async ({ outputModelKey, ...job }) => {
+      const assets = { ...job.assets }
+      if (outputModelKey && !assets.glbUrl) assets.glbUrl = await createPresignedDownload(outputModelKey)
+      return { ...job, assets, outputUrl: assets.glbUrl ?? null }
+    }))
+    return NextResponse.json({ jobs: recentJobs }, { headers: { 'Cache-Control': 'private, no-store' } })
+  } catch (error) {
+    console.error('Failed to list recent conversion jobs', error)
+    return NextResponse.json({ error: 'Could not list recent jobs.' }, { status: 503, headers: { 'Cache-Control': 'private, no-store' } })
+  }
+}
 
 function getWebhookUrl(jobId: string) {
   const appUrl = process.env.APP_URL?.trim()
@@ -66,6 +103,7 @@ export async function POST(request: Request) {
   if (!isPng && !isJpeg && !isWebp) {
     return NextResponse.json({ error: 'The image contents do not match a PNG, JPG, or WebP file.' }, { status: 400 })
   }
+  const browserSessionId = getBrowserSessionId(request) ?? randomUUID()
   const jobId = randomUUID()
   const imageExtension = image.type === 'image/jpeg' ? 'jpg' : image.type.slice('image/'.length)
   const inputImageKey = `jobs/${jobId}/input/source.${imageExtension}`
@@ -86,7 +124,7 @@ export async function POST(request: Request) {
   }
 
   try {
-    await db.insert(jobRecords).values({ id: jobId, inputImageKey, preset, status: 'queued' })
+    await db.insert(jobRecords).values({ id: jobId, inputImageKey, browserSessionId, preset, status: 'queued' })
   } catch (error) {
     console.error('Failed to create queued job', error)
     const { deletePrivateObject } = await import('../../../../lib/storage')
@@ -104,6 +142,9 @@ export async function POST(request: Request) {
       input: {
         image_url: imageUrl,
         export_format: 'glb',
+        model: 'hi3dv3.0',
+        resolution: preset === 'game_asset' ? '2048quality' : '2048master',
+        face_count: preset === 'game_asset' ? 2_000_000 : 5_000_000,
         enable_texture: preset === 'game_asset',
         enable_pbr: preset === 'game_asset',
       },
@@ -112,13 +153,13 @@ export async function POST(request: Request) {
     await db.update(jobRecords)
       .set({ falRequestId: submission.request_id, status: 'generating' })
       .where(eq(jobRecords.id, jobId))
-    return NextResponse.json({ jobId }, { status: 202 })
+    return setBrowserSessionCookie(NextResponse.json({ jobId }, { status: 202 }), browserSessionId)
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Could not submit the fal.ai request.'
     console.error('Failed to submit job to fal.ai', error)
     await db.update(jobRecords)
       .set({ status: 'failed', errorMessage: message.slice(0, 1000) })
       .where(eq(jobRecords.id, jobId))
-    return NextResponse.json({ error: 'The job was created but could not be submitted for generation.', jobId }, { status: 502 })
+    return setBrowserSessionCookie(NextResponse.json({ error: 'The job was created but could not be submitted for generation.', jobId }, { status: 502 }), browserSessionId)
   }
 }

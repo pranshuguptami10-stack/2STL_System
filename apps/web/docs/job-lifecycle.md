@@ -1,35 +1,49 @@
 # Image-to-3D job lifecycle
 
-The Next.js app owns upload validation, persistence, fal.ai queue submission, and status reporting. Its API routes are under `src/app/api/`.
+The Next.js app validates uploads, stores job records, submits fal.ai inference, and reports job status. Its API routes are under `src/app/api/`.
 
-## Required configuration
+## Configuration
 
 Set these server-side environment variables before accepting jobs:
 
 - `DATABASE_URL`: PostgreSQL connection string.
-- `S3_BUCKET`, `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`; optionally `S3_ENDPOINT` and `S3_FORCE_PATH_STYLE` for compatible object stores.
-- `FAL_KEY`: fal.ai API key. Never expose this through a `NEXT_PUBLIC_` variable.
-- `APP_URL`: canonical public origin of the deployment, without a path. Production must use HTTPS and be reachable by fal.ai webhooks.
+- `S3_BUCKET`, `S3_REGION`, `S3_ACCESS_KEY_ID`, and `S3_SECRET_ACCESS_KEY`; optionally `S3_ENDPOINT` and `S3_FORCE_PATH_STYLE` for compatible object storage.
+- `FAL_KEY`: fal.ai API key. Never expose it through a `NEXT_PUBLIC_` variable.
+- `FAL_MODEL_ID`: optional endpoint override; defaults to `hitem3d/hi3d/v3.0/image-to-3d`.
+- `APP_URL`: canonical public origin. Production must use HTTPS and be reachable by fal.ai webhooks.
 - `WEBHOOK_SECRET`: at least 32 random characters, shared with the mesh worker for authenticated callbacks.
-- `MESH_WORKER_URL`: base URL for the mesh worker; the app posts conversions to `${MESH_WORKER_URL}/convert`.
-- `FAL_MODEL_ID`: optional model override; defaults to `hitem3d/hi3d/v3.0/image-to-3d`.
+- `MESH_WORKER_URL`: base URL for the worker used by the `/convert` dispatch.
 
-Apply the database migrations before deploying the API: see [migration guide](migrations.md). `apps/web/.env.example` has local development values; a local-only URL cannot receive production fal webhooks.
+Apply database migrations before deploying; see [Database migrations](migrations.md). Local example values are in `apps/web/.env.example`.
 
-## API
+## Job API
 
 | Route | Behavior |
 | --- | --- |
-| `POST /api/jobs` | Accepts `multipart/form-data` fields `image` and optional `preset` (`game_asset` or `3d_print`). Validates PNG/JPEG/WebP format, a 10 MiB limit, and image signatures. Stores the source image, creates the job row, submits fal work, then returns `{ "jobId": "…" }` with HTTP 202. |
-| `GET /api/jobs/[id]` | Accepts a UUID and returns status, preset, asset URLs, metadata, timestamps, and any error. Unknown jobs return 404. |
-| `POST /api/webhooks/fal` | Receives fal completion notices, verifies a job-scoped `WEBHOOK_SECRET` token plus fal's ED25519 signature, changes the job to `converting`, and dispatches the GLB URL to the mesh worker. |
-| `POST /api/webhooks/worker` | Authenticates the worker with `Authorization: Bearer <WEBHOOK_SECRET>`, validates the final artifact URLs and metadata, and changes the job to `ready` (or `failed`). |
+| `POST /api/jobs` | Accepts multipart `image` and optional `preset`. Validates PNG/JPEG/WebP format, file signature, and the 10 MiB upload limit. Stores the image, creates a job, submits fal.ai work, and returns `{ "jobId": "…" }` with HTTP 202. |
+| `GET /api/jobs` | Returns `{ "jobs": [...] }` with up to ten newest jobs for the current browser-session cookie. Responses are private and not cached. |
+| `GET /api/jobs/[id]` | Returns one job's status, preset, asset URLs, metadata, timestamps, and any error. Unknown IDs return 404. |
+| `POST /api/webhooks/fal` | Verifies fal.ai's ED25519 signature and the job-scoped callback token, then dispatches successful results to the worker. |
+| `POST /api/webhooks/worker` | Authenticates the worker bearer token, validates artifact URLs and metadata, and marks the job `ready` or `failed`. |
 
-The workspace's `useJobPolling(jobId)` hook polls immediately and then every 2.5 seconds. Network and server errors use exponential backoff capped at 30 seconds; terminal states stop polling. It maps API status `ready` (and legacy `completed`) to UI status `READY` and uses `assets.glbUrl` for the viewer. The progress stepper maps `queued`, `generating`, and `converting` to its in-progress labels.
+## Inference presets
 
-The legacy `POST /api/uploads` route can mint a direct-to-storage upload URL. The current `ImageUploader` uses multipart submission to `POST /api/jobs` instead.
+Both presets use the Hi3D v3 image-to-3D endpoint and request GLB output. They differ in the inference settings:
 
-## State flow
+| Preset | Texture and PBR | Resolution | Target faces |
+| --- | --- | --- | ---: |
+| `game_asset` | Enabled | `2048quality` | 2,000,000 |
+| `3d_print` | Disabled | `2048master` | 5,000,000 |
+
+The print preset favors geometry detail; the game preset includes PBR materials.
+
+## Recent jobs in a browser session
+
+After a job is persisted, the API sets the `image2print_session` cookie as HttpOnly, SameSite=Lax, and Secure in production. It is a browser-session cookie and has no fixed expiration. The job row stores its opaque session ID.
+
+`GET /api/jobs` returns only jobs with the same session ID, ordered newest first and limited to ten. Existing rows without a session ID are not included. The workspace shows these recent jobs so the user can reopen a generation and resume polling it.
+
+## Status flow and polling
 
 ```text
 queued → generating → converting → ready
@@ -37,17 +51,12 @@ queued → generating → converting → ready
                          └ worker error → failed
 ```
 
-`queued` is persisted before fal submission. Once fal accepts the request, the API stores its request ID and updates the row to `generating`. A fal callback is authenticated both with fal's signature and a per-job HMAC token derived from `WEBHOOK_SECRET`. On success, the API moves the job to `converting` and posts `{ jobId, glbUrl, preset, callbackUrl }` to `${MESH_WORKER_URL}/convert`. The worker processes asynchronously and posts its result to `callbackUrl` with the shared bearer secret. A successful result must include `assets.glbUrl`; the handler stores all returned URLs and metadata and sets `ready`. Worker failures can report `status: "FAILED"` and `errorMessage` to move the job to `failed`.
+The row is created as `queued`. Once fal.ai accepts the request, its request ID is stored and status becomes `generating`. A signed fal callback advances a successful job to `converting` and posts `{ jobId, glbUrl, preset, callbackUrl }` to `${MESH_WORKER_URL}/convert`. The worker callback stores artifact URLs and metadata, then sets `ready`; errors set `failed`.
 
-The `game_asset` preset requests textures and PBR maps. The `3d_print` preset requests geometry without textures. Both currently use the same Hi3D model endpoint and output GLB files.
+The `useJobPolling(jobId)` hook polls immediately, then every 2.5 seconds. Network/server errors use exponential backoff capped at 30 seconds, and polling stops at a terminal state. The viewer uses `assets.glbUrl` when the job is ready.
 
-## Operations and limitations
+## Integration boundary and limits
 
-- Keep fal, database, storage, and webhook credentials server-side. Do not log the job-scoped fal webhook token or worker bearer header.
-- Configure artifact hosting to permit browser `GET` from the web app origin so the GLTF loader can fetch `assets.glbUrl`.
-- Webhooks must reach the exact URL `APP_URL/api/webhooks/fal` and `APP_URL/api/webhooks/worker`; fal does not follow redirects.
-- fal may retry delivery. A job in `converting` may be dispatched again, so the worker must deduplicate conversion requests by `jobId` and make callbacks safe to retry.
-- The endpoint currently has no user authentication, per-user quotas, or duplicate-submission idempotency key. Add those before exposing it to untrusted public traffic.
-- The mesh worker is maintained separately. Its `/convert` handler must implement this request/callback contract; see [worker integration contract](worker-contract.md).
+The checked-in FastAPI mesh worker exposes `/inspect`, `/export/obj`, `/export/stl`, and `/export/fbx`; it does not currently implement the web app's `/convert` orchestration and callback contract. A compatible worker deployment is required to complete the cloud job flow. See [Worker callback contract](worker-contract.md).
 
-See the [official fal queue](https://fal.ai/docs/documentation/model-apis/inference/queue), [webhook](https://fal.ai/docs/documentation/model-apis/inference/webhooks), and [Hi3D model schema](https://fal.ai/models/hitem3d/hi3d/v3.0/image-to-3d/api) documentation for upstream behavior.
+The API has no account authentication, per-user quotas, or duplicate-submission idempotency key. fal.ai may retry callbacks, so the `/convert` worker must deduplicate by `jobId`. Keep credentials server-side and configure artifact hosting to allow browser access to returned assets.

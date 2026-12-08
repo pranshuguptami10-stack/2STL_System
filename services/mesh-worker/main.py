@@ -11,7 +11,7 @@ from typing import Annotated, Literal
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import StreamingResponse
 
-from processor import check_manifoldness, export_fbx, export_mesh, load_glb, repair_mesh
+from processor import check_manifoldness, export_fbx, export_mesh, load_glb, process_for_printing, repair_mesh
 
 app = FastAPI(
     title="Image2Print Mesh Worker",
@@ -26,6 +26,34 @@ EXPORT_MEDIA_TYPES = {"obj": "text/plain; charset=utf-8", "stl": "model/stl"}
 @app.get("/health", tags=["operations"])
 def health() -> dict[str, str]:
     return {"status": "ok", "service": "mesh-worker"}
+
+
+@app.post("/inspect", tags=["mesh"])
+async def inspect_uploaded_glb(
+    file: Annotated[UploadFile, File(description="A GLB mesh to repair and inspect for printing")],
+) -> dict[str, object]:
+    """Return normalized dimensions and printability warnings for a GLB."""
+    filename = file.filename or ""
+    if Path(filename).suffix.lower() != ".glb":
+        raise HTTPException(status_code=415, detail="Upload a .glb file.")
+
+    data = await file.read(MAX_UPLOAD_BYTES + 1)
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="GLB uploads are limited to 50 MiB.")
+    if not data:
+        raise HTTPException(status_code=400, detail="The uploaded GLB is empty.")
+
+    try:
+        result = process_for_printing(load_glb(data))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    return {
+        "dimensionsMm": result.dimensions_mm,
+        "printabilityWarnings": result.printability_warnings,
+        "polygonCount": len(result.mesh.faces),
+        "watertight": check_manifoldness(result.mesh),
+    }
 
 
 @app.post("/export/fbx", tags=["mesh"])

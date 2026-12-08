@@ -2,7 +2,7 @@
 
 Database changes for the web app live in [`../migration/`](../migration/). Drizzle Kit generates versioned SQL there from the schema in [`../src/db/schema.ts`](../src/db/schema.ts). Apply committed migration files in order; do not use schema push for shared or production databases.
 
-## Initial migration: `job_records`
+## Job record schema
 
 The baseline creates the `job_status` PostgreSQL enum and the `job_records` table matching `JobRecord` from `@image2print/shared`. Follow-up migrations add the `generating`, `converting`, and `ready` job states, the `job_preset` enum (`game_asset`, `3d_print`), a `preset` column, and JSONB `assets` and `metadata` fields for worker results. Existing jobs default to the `3d_print` preset and an empty asset map.
 
@@ -13,6 +13,7 @@ The baseline creates the `job_status` PostgreSQL enum and the `job_records` tabl
 | `preset` | Generation profile (`game_asset` or `3d_print`); defaults to `3d_print`. |
 | `assets` | JSON object of final artifact URLs such as `glbUrl`, `objUrl`, `stlUrl`, and `fbxUrl`. |
 | `metadata` | Optional JSON worker metadata such as mesh statistics and validation results. |
+| `browser_session_id` | Opaque ID from the browser's HttpOnly session cookie; used to scope recent job history. Nullable for older records. |
 | `input_image_key` | S3-compatible object key for the source image. |
 | `output_model_key` | Legacy object key for a generated GLB; retained for existing completed jobs. New worker results use `assets.glbUrl`. |
 | `fal_request_id` | fal.ai queue request ID; unique when present, so the same remote request cannot be attached to two jobs. |
@@ -20,7 +21,11 @@ The baseline creates the `job_status` PostgreSQL enum and the `job_records` tabl
 | `created_at`, `updated_at` | Time-zone-aware audit timestamps. `updated_at` is maintained by a database trigger. |
 | `completed_at` | Completion time; present exactly when status is `completed` or `ready`. |
 
-The migration adds a status/creation-time index for job queues and job history. Constraints reject blank image keys and inconsistent terminal-state fields. A PostgreSQL trigger refreshes `updated_at` on every update, including updates made outside the application.
+The schema has indexes for job status/history and fal request IDs. Constraints reject blank image keys and inconsistent terminal-state fields. A PostgreSQL trigger refreshes `updated_at` on every update, including updates made outside the application.
+
+## Browser-session history
+
+Migration `0004_add_browser_session_id` adds the nullable `browser_session_id` column and an index on session ID plus creation time. Older jobs remain valid and have no session ID. New submissions store the ID from the HttpOnly browser-session cookie; `GET /api/jobs` uses it to return that session's ten newest jobs.
 
 ## Generate and apply migrations
 
@@ -31,7 +36,7 @@ npm run db:generate -- --name add_your_change
 npm run db:migrate
 ```
 
-Review generated SQL and the Drizzle snapshot before committing them. `db:migrate` records applied files in Drizzle's `__drizzle_migrations` table. Production deploys should run migrations once as a release step, before deploying code that requires the new schema.
+Review generated SQL and the Drizzle snapshot before committing them. `db:migrate` records applied files in Drizzle's `__drizzle_migrations` table. Apply migration `0004` before deploying code that writes or reads `browser_session_id`. Production deploys should run migrations once as a release step.
 
 ## Rollback policy
 

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ChangeEvent, DragEvent, PointerEvent as ReactPointerEvent } from 'react'
 import {
   ArrowDownToLine, ArrowRight, Axis3D, Box, Check, ChevronDown, CircleHelp,
-  Clock3, Crop, Download, FileImage, FilePlus2, FileUp, FolderOpen, Gauge, Grid2X2,
+  Clock3, Crop, Download, FileImage, FilePlus2, FileUp, FolderOpen, Gauge,
   Image as ImageIcon, Layers3, LoaderCircle, Menu, MousePointer2, Move3D, PanelRight,
   RefreshCw, Rotate3D, Save, ScanLine, ShieldCheck, SlidersHorizontal,
   Sparkles, Trash2, Upload, ZoomIn,
@@ -428,7 +428,6 @@ function Workspace({
 }) {
   const [view, setView] = useState<CameraView>('iso')
   const [cameraResetId, setCameraResetId] = useState(0)
-  const [wireframe, setWireframe] = useState(false)
   const [showTexture, setShowTexture] = useState(true)
   const [meshError, setMeshError] = useState('')
   const toMm = units === 'cm' ? 10 : 1
@@ -665,18 +664,19 @@ function Workspace({
         </aside>
 
         <section className="viewer-panel">
-          <div className="viewer-heading"><div><span className="panel-kicker">LIVE PREVIEW</span><h2>{model ? '3D model' : '3D workspace'}</h2></div><button className={`view-mode ${wireframe ? 'selected' : ''}`} onClick={() => setWireframe(!wireframe)}><Grid2X2 size={14} /> {wireframe ? 'Wireframe' : 'Solid'}</button></div>
+          <div className="viewer-heading"><div><span className="panel-kicker">LIVE PREVIEW</span><h2>{model ? '3D model' : '3D workspace'}</h2></div></div>
           <div className="viewer-stage">
             <ModelViewer
               geometry={model?.geometry ?? null}
-              wireframe={wireframe}
               view={view}
               resetId={cameraResetId}
+              triangleCount={model?.triangleCount}
+              watertight={Boolean(model && model.validation.boundaryEdges === 0 && model.validation.nonManifoldEdges === 0 && model.validation.nonManifoldVertices === 0 && model.validation.inconsistentEdges === 0)}
               textureUrl={showTexture ? processed?.texturePreviewUrl : undefined}
               maskUrl={showTexture ? processed?.maskPreviewUrl : undefined}
               textureSize={model?.dimensions}
             />
-            <div className="viewer-overlay viewer-top-left"><span className={`live-tag ${model ? 'live-ready' : ''}`}><i /> {model ? 'MODEL READY' : 'AWAITING MODEL'}</span><span className="overlay-text">mm</span></div>
+            <div className="viewer-overlay viewer-top-left"><span className={`live-tag ${model ? 'live-ready' : ''}`}><i /> {model ? 'MODEL READY' : 'AWAITING MODEL'}</span></div>
             <div className="viewer-overlay viewer-bottom-left"><span className="axis-label"><i className="axis-red" /> X</span><span className="axis-label"><i className="axis-green" /> Y</span><span className="axis-label"><i className="axis-blue" /> Z</span></div>
             <div className="viewer-toolbar"><span title="Drag to rotate" aria-label="Drag to rotate"><Move3D size={15} /></span><span title="Scroll to zoom" aria-label="Scroll to zoom"><ZoomIn size={15} /></span><button title="Reset camera" aria-label="Reset camera" onClick={() => { setView('iso'); setCameraResetId((value) => value + 1) }}><RefreshCw size={14} /></button></div>
             {!model && <div className="viewer-empty"><div className="viewer-empty-icon"><Box size={23} /></div><b>Your model will appear here</b><span>Upload an image, tune the outline, then create your 3D solid.</span></div>}

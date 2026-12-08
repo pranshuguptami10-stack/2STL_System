@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   Box, ChevronDown, ChevronRight, CircleHelp, ImagePlus,
   Layers3, Move3D, PanelLeftClose, RotateCcw, ScanLine, SlidersHorizontal,
@@ -11,12 +11,32 @@ import ImageUploader from '../../components/ImageUploader'
 import JobProgressStepper from './JobProgressStepper'
 import { useJobPolling } from '../hooks/useJobPolling'
 
+interface RecentJobSummary {
+  id: string
+  status: string
+  preset: 'game_asset' | '3d_print'
+  createdAt: string
+}
+
 export default function Workspace() {
   const [threshold, setThreshold] = useState(142)
   const [thickness, setThickness] = useState(4)
   const [activeJobId, setActiveJobId] = useState<string | null>(null)
+  const [recentJobs, setRecentJobs] = useState<RecentJobSummary[]>([])
   const { job, isPolling, networkError, error } = useJobPolling(activeJobId)
   const modelUrl = job?.status === 'READY' ? job.assets.glbUrl : undefined
+
+  useEffect(() => {
+    let cancelled = false
+    fetch('/api/jobs', { cache: 'no-store' })
+      .then(async (response) => {
+        if (!response.ok) throw new Error('Could not load recent jobs.')
+        return response.json() as Promise<{ jobs: RecentJobSummary[] }>
+      })
+      .then(({ jobs }) => { if (!cancelled) setRecentJobs(jobs) })
+      .catch(() => { if (!cancelled) setRecentJobs([]) })
+    return () => { cancelled = true }
+  }, [activeJobId, job?.status])
 
   return (
     <main className="studio-shell">
@@ -45,6 +65,18 @@ export default function Workspace() {
           <section className="control-section">
             <div className="section-title"><span className="section-index">01</span><div><h2>Source image</h2><p>Start with a clear silhouette</p></div><ChevronDown size={15} /></div>
             <ImageUploader onJobCreated={setActiveJobId} />
+          </section>
+
+          <section className="control-section recent-jobs-section" aria-label="Recent generations">
+            <div className="section-title"><span className="section-index">↺</span><div><h2>Recent generations</h2><p>Last 10 from this browser session</p></div></div>
+            {recentJobs.length ? <ul className="recent-jobs-list">{recentJobs.map((recentJob) => (
+              <li key={recentJob.id}>
+                <button className={recentJob.id === activeJobId ? 'recent-job active' : 'recent-job'} onClick={() => setActiveJobId(recentJob.id)}>
+                  <span className="recent-job-main"><strong>{recentJob.preset === 'game_asset' ? 'Game asset' : '3D print'}</strong><small>{new Date(recentJob.createdAt).toLocaleString()}</small></span>
+                  <span className={`recent-job-status status-${recentJob.status}`}>{recentJob.status.replace('_', ' ')}</span>
+                </button>
+              </li>
+            ))}</ul> : <p className="recent-jobs-empty">Your submitted generations will appear here.</p>}
           </section>
 
           <section className="control-section">

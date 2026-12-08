@@ -11,6 +11,7 @@ export const jobRecords = pgTable('job_records', {
   preset: jobPresetEnum('preset').notNull().default('3d_print'),
   assets: jsonb('assets').$type<JobAssets>().notNull().default(sql`'{}'::jsonb`),
   metadata: jsonb('metadata').$type<JobMetadata>(),
+  browserSessionId: text('browser_session_id'),
   inputImageKey: text('input_image_key').notNull(),
   outputModelKey: text('output_model_key'),
   falRequestId: text('fal_request_id'),
@@ -25,6 +26,7 @@ export const jobRecords = pgTable('job_records', {
   check('job_records_ready_has_glb', sql`${table.status}::text <> 'ready' or ${table.assets}->>'glbUrl' is not null`),
   check('job_records_failed_has_error', sql`${table.status} <> 'failed' or ${table.errorMessage} is not null`),
   index('job_records_status_created_at_idx').on(table.status, table.createdAt),
+  index('job_records_browser_session_created_at_idx').on(table.browserSessionId, table.createdAt),
   uniqueIndex('job_records_fal_request_id_unique').on(table.falRequestId).where(sql`${table.falRequestId} is not null`),
 ])
 

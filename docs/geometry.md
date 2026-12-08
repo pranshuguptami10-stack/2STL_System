@@ -26,7 +26,15 @@ Only validated geometry can be exported. Multiple disconnected valid shells rema
 
 The browser exporter serializes the actual validated Three.js geometry to STL or OBJ. Coordinates are in millimeters; STL itself does not carry unit metadata, so slicers should interpret it as millimeters. The optional color overlay is a viewer-only plane and is not included in exports.
 
-The separate mesh worker has a `normalize_for_printing()` helper that returns a copy, centers the X/Y bounds at zero, moves the lowest Z vertex to zero, and uniformly scales the longest bound to 100 mm. It is not applied automatically to browser exports or worker HTTP routes.
+The root viewer's inspection toolbar provides independent wireframe overlay, neutral clay matcap, and bounding-box dimension controls. The clay material helps reveal surface bumps without image colors. All of these are viewer-only and do not change exported geometry.
+
+The separate mesh worker's `process_for_printing()` repairs a copy, normalizes it, then measures the final X/Y/Z bounds in millimeters. Normalization centers X/Y, places the lowest Z at zero, and scales the longest side to 100 mm. This worker normalization does not affect exports from the root browser converter.
+
+## Worker printability checks
+
+`POST /inspect` accepts a GLB and returns `dimensionsMm`, `polygonCount`, `watertight`, and a `printabilityWarnings` array. Repair removes duplicate and degenerate faces, welds close vertices, fills supported small holes, and corrects face winding and outward orientation.
+
+Warnings report remaining boundary or non-manifold edges. Thin-wall detection samples 128 surface points and flags measurements below 1 mm. This is a general-purpose estimate, not a material-specific guarantee; it requires the worker's `rtree` spatial-index dependency. OBJ/STL export routes continue to reject meshes that remain non-watertight after repair.
 
 ## Regression guidance
 

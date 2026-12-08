@@ -28,15 +28,16 @@ Inputs must be between 0.1 and 2,000 in the selected unit. If a value is invalid
 
 ## 6. Inspect the 3D model
 
-Choose **Create 3D model** after the outline is ready. The viewport supports:
+Choose **Create 3D model** after the outline is ready. Use the floating viewer toolbar to inspect the mesh:
 
-- Dragging to orbit around the model.
-- Scrolling to zoom.
-- Camera presets: **Front**, **Back**, **Top**, **Side**, and **Iso**.
-- **Reset camera** to return to the isometric view.
-- **Solid/Wireframe** to switch display modes.
+- **Wireframe** overlays triangle edges on the shaded model.
+- **Clay** applies a neutral studio matcap, which makes bumps and surface changes easier to see without source-image color.
+- **Bounds** draws the model's bounding box and labels its X, Y, and Z dimensions in millimeters.
+- The mesh badge reports the polygon count and whether the generated geometry is watertight.
 
-The viewer reports the model's dimensions and triangle count. The export panel also shows the bounding box and signed volume. A model is considered exportable only when validation passes.
+Drag to orbit, scroll to zoom, and choose **Front**, **Back**, **Top**, **Side**, or **Iso** for a camera preset. **Reset camera** returns to the isometric view.
+
+The viewer also reports the model dimensions and triangle count. The export panel shows the bounding box and signed volume. A model is exportable only when mesh validation passes.
 
 ## 7. Error messages
 

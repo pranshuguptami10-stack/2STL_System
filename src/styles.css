@@ -270,8 +270,6 @@ h1, h2, h3, p { margin-top: 0; }
 
 .viewer-panel { display: flex; flex-direction: column; min-height: 670px; }
 .viewer-heading { min-height: 70px; display: flex; align-items: center; justify-content: space-between; padding: 14px 17px; border-bottom: 1px solid #2a2c34; }
-.view-mode { display: inline-flex; align-items: center; gap: 7px; border: 1px solid #373944; background: #20222a; color: #a9abb6; border-radius: 6px; padding: 7px 9px; font-size: 9px; cursor: pointer; }
-.view-mode:hover, .view-mode.selected { color: #c4c9ff; border-color: #555fbb; background: #242842; }
 .viewer-stage { flex: 1; min-height: 405px; position: relative; overflow: hidden; background: #111319; }
 .viewer-stage canvas { display: block; width: 100%; height: 100%; }
 .viewer-overlay { position: absolute; z-index: 2; pointer-events: none; }
@@ -288,6 +286,16 @@ h1, h2, h3, p { margin-top: 0; }
 .viewer-toolbar > span { width: 29px; height: 29px; border-radius: 6px; border: 1px solid #383a45; background: #1b1d24dd; color: #a0a3af; display: grid; place-items: center; }
 .viewer-toolbar button { width: 29px; height: 29px; border-radius: 6px; border: 1px solid #383a45; background: #1b1d24dd; color: #a0a3af; display: grid; place-items: center; cursor: pointer; }
 .viewer-toolbar button:hover { color: #e1e2ea; background: #292b34; }
+.viewer-floating-tools { position: absolute; z-index: 3; top: 12px; right: 12px; display: flex; align-items: center; gap: 5px; max-width: calc(100% - 24px); padding: 5px; border: 1px solid #383a45; border-radius: 8px; background: #191b22eF; box-shadow: 0 5px 20px #0005; }
+.viewer-floating-tools button { display: inline-flex; align-items: center; gap: 5px; padding: 7px 8px; border: 1px solid transparent; border-radius: 5px; color: #a8abb7; background: transparent; font: inherit; font-size: 9px; cursor: pointer; white-space: nowrap; }
+.viewer-floating-tools button:hover { color: #e3e5ed; background: #282a33; }
+.viewer-floating-tools button.active { color: #c5cbff; border-color: #505995; background: #292d46; }
+.viewer-mesh-badge { display: grid; gap: 3px; margin-left: 3px; padding: 4px 8px; border-left: 1px solid #383a45; color: #a4a7b2; font-size: 8px; white-space: nowrap; }
+.viewer-mesh-badge b { color: #d5d7df; font-size: 9px; font-weight: 600; }
+.viewer-mesh-badge span { color: #e4a279; }
+.viewer-mesh-badge span.watertight { color: #68d2ad; }
+.bounds-axis-label { display: block; padding: 3px 5px; border: 1px solid #555b76; border-radius: 4px; color: #e0e3ff; background: #171923eF; font: 600 9px/1.2 Inter, ui-sans-serif, system-ui, sans-serif; white-space: nowrap; pointer-events: none; }
+.viewer-bounds-summary { position: absolute; z-index: 2; top: 57px; right: 17px; color: #aaaec0; font-size: 8px; pointer-events: none; }
 .viewer-empty { position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%); display: flex; flex-direction: column; align-items: center; text-align: center; width: min(280px,80%); color: #9699a5; pointer-events: none; }
 .viewer-empty-icon { width: 48px; height: 48px; border: 1px solid #363946; background: #1b1d25; display: grid; place-items: center; color: #8a94f6; border-radius: 12px; margin-bottom: 14px; }
 .viewer-empty b { color: #c9cbd5; font-size: 11px; font-weight: 600; margin-bottom: 7px; }
@@ -440,6 +448,11 @@ h1, h2, h3, p { margin-top: 0; }
   .footer { padding: 13px 19px; min-height: 50px; }
 }
 @media (max-width: 520px) {
+  .viewer-floating-tools { gap: 2px; padding: 4px; }
+  .viewer-floating-tools button { padding: 7px; }
+  .viewer-floating-tools button span { display: none; }
+  .viewer-mesh-badge { padding: 3px 5px; font-size: 7px; }
+  .viewer-mesh-badge b { font-size: 8px; }
   .topbar { padding: 0 14px; }
   .top-nav { gap: 11px; }
   .nav-link { font-size: 9px; }

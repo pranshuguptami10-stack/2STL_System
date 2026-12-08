@@ -1,12 +1,13 @@
 # Documentation
 
-Start with the guide for the part of Image2Print you are working on. The Next.js job API now dispatches fal.ai results to the mesh-worker integration contract and accepts authenticated worker callbacks. The checked-in FastAPI worker still needs the `/convert` orchestration endpoint, and the root browser converter remains independent, so the repository is not yet one end-to-end production pipeline.
+Start with the guide for the part of Image2Print you are working on. The original browser converter now has mesh inspection controls in its Three.js viewer. The separate Next.js app submits preset-specific fal.ai jobs and tracks recent jobs by browser session. The FastAPI worker provides direct GLB inspection and export routes, but still needs the `/convert` orchestration endpoint to complete the cloud job pipeline.
 
 ## Product and engineering
 
 - [User guide](user-guide.md): use the existing browser-based converter.
 - [Architecture](architecture.md): understand the repository parts and their boundaries.
 - [Production rebuild plan](production-plan.md): proposed architecture and delivery sequence for a unified production product.
+- [Proof-of-concept readiness](poc-readiness.md): implementation evidence, local build/test metrics, integration gaps, and flowchart.
 - [Developer guide](developer-guide.md): setup, commands, and links to engineering topics.
 - [Image processing](image-processing.md): crops, masks, local segmentation, and contours.
 - [Geometry and exports](geometry.md): mesh generation, validation, dimensions, and formats.

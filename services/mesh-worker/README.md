@@ -4,6 +4,8 @@ FastAPI service for inspecting and converting GLB meshes with `trimesh` and head
 
 ## Install and run
 
+From `services/mesh-worker`:
+
 ```sh
 python -m venv .venv
 # Activate the virtual environment, then:
@@ -11,10 +13,43 @@ pip install -r requirements.txt
 uvicorn main:app --reload
 ```
 
-Run those commands from `services/mesh-worker`. The health probe is `GET /health`. `POST /export/obj` and `POST /export/stl` accept a multipart field named `file` containing a `.glb`; the worker fills supported holes, repairs normals, rejects meshes that remain non-watertight, and returns the requested file. `POST /export/fbx` accepts the same upload and uses the `blender` executable on `PATH` to import the GLB and export an FBX with embedded image textures. Blender must be installed in the worker runtime for this endpoint. Uploads are limited to 50 MiB.
+The service requires Python 3.10 or newer. `rtree` provides the spatial index used by thin-wall checks. Blender must be installed on `PATH` to use FBX export.
 
-## Geometry module
+## Endpoints
 
-`processor.py` exposes `load_glb`, `check_manifoldness`, `repair_mesh`, `normalize_for_printing`, `export_mesh`, `export_obj`, `export_stl`, and `export_fbx`. `normalize_for_printing` returns a copy centered on X/Y, places the lowest vertex at Z=0, and uniformly scales the longest bounding-box axis to 100 mm. `blender_export.py` is the Blender-side import/export script used by `export_fbx`. Repairs and normalization operate on mesh copies. `trimesh.repair.fill_holes` handles simple triangular and rectangular holes; it cannot guarantee repair of every boundary, so OBJ/STL exports are gated on `mesh.is_watertight` after repair.
+| Route | Purpose |
+| --- | --- |
+| `GET /health` | Service health check. |
+| `POST /inspect` | Accepts a multipart `file` GLB, repairs and normalizes it, then returns dimensions, polygon count, watertight status, and printability warnings as JSON. |
+| `POST /export/obj` | Repairs and exports an OBJ. |
+| `POST /export/stl` | Repairs and exports an STL. |
+| `POST /export/fbx` | Uses Blender to export an FBX with embedded textures. |
 
-Run the pytest unit suite with `python -m pytest -q` from this directory. It generates a trimesh box in memory and covers GLB loading, watertightness, a repairable hole, inverted normals, OBJ/STL round trips, output files, health-handler data, and route registration.
+Uploads are limited to 50 MiB. OBJ and STL exports return HTTP 422 when the repaired mesh remains non-watertight.
+
+## Repair and print normalization
+
+`repair_mesh()` works on a copy. It welds close vertices using a tolerance relative to the mesh bounds, removes duplicate and degenerate faces, fills supported small holes, repairs face winding, and orients watertight components outward. Trimesh hole repair only supports some boundary shapes; it cannot close every mesh.
+
+`normalize_for_printing()` returns a copy centered on X/Y, resting at Z=0, and uniformly scaled so its longest side is 100 mm. `dimensions_mm()` reads the final bounds after scaling, rather than inferring dimensions from the requested scale.
+
+## Printability warnings
+
+`process_for_printing()` combines repair, normalization, exact dimension measurement, and warning generation. The `/inspect` response contains:
+
+```json
+{
+  "dimensionsMm": { "x": 100.0, "y": 75.0, "z": 50.0 },
+  "polygonCount": 24000,
+  "watertight": true,
+  "printabilityWarnings": []
+}
+```
+
+The warning array reports remaining boundary edges, edges shared by more than two faces, and sampled wall thickness below 1 mm. Thin-wall analysis samples 128 deterministic surface points and requires `rtree`. It is a general-purpose heuristic, not a material-specific print guarantee. Non-watertight meshes still produce edge warnings, but thickness is skipped because an inside surface cannot be determined reliably.
+
+## Module and test notes
+
+`processor.py` also exposes GLB loading, manifold checks, OBJ/STL serialization, file export helpers, and Blender-based FBX conversion. `blender_export.py` is the Blender-side import/export script.
+
+Run the unit suite with `python -m pytest -q` from this directory. It covers GLB loading, watertightness, hole and normal repair, export round trips, health data, and route registration.
