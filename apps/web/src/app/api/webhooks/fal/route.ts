@@ -85,6 +85,55 @@ function getWorkerConfiguration() {
   return { workerEndpoint, callbackUrl }
 }
 
+const MAX_WORKER_DISPATCH_RETRIES = 2
+const WORKER_DISPATCH_TIMEOUT_MS = 15_000
+
+function isTimeoutError(error: unknown) {
+  if (error instanceof DOMException && (error.name === 'TimeoutError' || error.name === 'AbortError')) return true
+  if (!error || typeof error !== 'object') return false
+  const code = (error as { code?: unknown; cause?: { code?: unknown } }).code
+    ?? (error as { cause?: { code?: unknown } }).cause?.code
+  return typeof code === 'string' && [
+    'ETIMEDOUT',
+    'ESOCKETTIMEDOUT',
+    'UND_ERR_CONNECT_TIMEOUT',
+    'UND_ERR_HEADERS_TIMEOUT',
+    'UND_ERR_BODY_TIMEOUT',
+  ].includes(code)
+}
+
+async function dispatchWorkerWithRetries(
+  workerEndpoint: URL,
+  workerSecret: string,
+  body: string,
+) {
+  for (let attempt = 0; attempt <= MAX_WORKER_DISPATCH_RETRIES; attempt++) {
+    try {
+      const response = await fetch(workerEndpoint, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${workerSecret}`,
+          'content-type': 'application/json',
+        },
+        body,
+        signal: AbortSignal.timeout(WORKER_DISPATCH_TIMEOUT_MS),
+      })
+      if ((response.status === 408 || response.status === 504) && attempt < MAX_WORKER_DISPATCH_RETRIES) {
+        await response.body?.cancel().catch(() => undefined)
+        console.warn('Mesh worker dispatch timed out; retrying', { attempt: attempt + 1 })
+        await new Promise((resolve) => setTimeout(resolve, 300 * (attempt + 1)))
+        continue
+      }
+      return response
+    } catch (error) {
+      if (!isTimeoutError(error) || attempt >= MAX_WORKER_DISPATCH_RETRIES) throw error
+      console.warn('Mesh worker dispatch timed out; retrying', { attempt: attempt + 1 })
+      await new Promise((resolve) => setTimeout(resolve, 300 * (attempt + 1)))
+    }
+  }
+  throw new Error('Mesh worker dispatch timed out after the retry limit.')
+}
+
 export async function POST(request: Request) {
   const url = new URL(request.url)
   const jobId = url.searchParams.get('jobId')
@@ -172,15 +221,8 @@ export async function POST(request: Request) {
 
     const { workerEndpoint, callbackUrl } = getWorkerConfiguration()
     const workerSecret = getWorkerWebhookSecret()
-    const response = await fetch(workerEndpoint, {
-      method: 'POST',
-      headers: {
-        authorization: `Bearer ${workerSecret}`,
-        'content-type': 'application/json',
-      },
-      body: JSON.stringify({ jobId: job.id, glbUrl, preset: job.preset, callbackUrl: callbackUrl.toString() }),
-      signal: AbortSignal.timeout(15_000),
-    })
+    const dispatchBody = JSON.stringify({ jobId: job.id, glbUrl, preset: job.preset, callbackUrl: callbackUrl.toString() })
+    const response = await dispatchWorkerWithRetries(workerEndpoint, workerSecret, dispatchBody)
     if (!response.ok) {
       const detail = (await response.text()).slice(0, 500)
       await db.update(jobRecords)

@@ -27,6 +27,12 @@ Apply database migrations before deploying; see [Database migrations](migrations
 | `POST /api/webhooks/fal` | Verifies fal.ai's ED25519 signature and the job-scoped callback token, then dispatches successful results to the worker. |
 | `POST /api/webhooks/worker` | Authenticates the worker bearer token, validates artifact URLs and metadata, and marks the job `ready` or `failed`. |
 
+## fal.ai credit protection
+
+`middleware.ts` applies a sliding one-hour window to generation submissions and retry submissions. The key combines the client IP with the `image2print_session` cookie, and each pair is limited to five attempts per hour. A rate-limited request returns HTTP 429 with `Retry-After` and rate-limit headers. If the in-memory limiter reaches its bucket cap, it fails closed with HTTP 503.
+
+The current limiter is in-memory and scoped to one running Next.js process. It is best-effort on a multi-instance or serverless deployment because each instance has its own counter. Use a shared Redis-backed limiter for a deployment that needs a strict global quota. The ingress proxy must overwrite client-supplied IP forwarding headers for IP attribution to be reliable.
+
 ## Inference presets
 
 Both presets use the Hi3D v3 image-to-3D endpoint and request GLB output. They differ in the inference settings:
@@ -52,7 +58,7 @@ queued → generating → converting → ready
                          └ worker error → failed
 ```
 
-The row is created as `queued`. Once fal.ai accepts the request, its request ID is stored and status becomes `generating`. A signed fal callback advances a successful job to `converting` and posts `{ jobId, glbUrl, preset, callbackUrl }` to `${MESH_WORKER_URL}/convert`. The worker callback stores artifact URLs and metadata, then sets `ready`; errors set `failed`.
+The row is created as `queued`. Once fal.ai accepts the request, its request ID is stored and status becomes `generating`. A signed fal callback advances a successful job to `converting` and posts `{ jobId, glbUrl, preset, callbackUrl }` to `${MESH_WORKER_URL}/convert`. If dispatch times out, the webhook retries up to two additional times with a short delay; HTTP 408 and 504 responses are treated as timeouts. The worker must deduplicate by `jobId` because a timed-out request may already have been accepted. The worker callback stores artifact URLs and metadata, then sets `ready`; errors set `failed`.
 
 The `useJobPolling(jobId)` hook polls immediately, then every 2.5 seconds. Network/server errors use exponential backoff capped at 30 seconds, and polling stops at a terminal state. The viewer uses `assets.glbUrl` when the job is ready.
 

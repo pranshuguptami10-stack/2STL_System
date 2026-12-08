@@ -15,7 +15,7 @@ The app sends an HTTP `POST` with `Content-Type: application/json` and `Authoriz
 }
 ```
 
-The worker should respond with `202 Accepted` after durably accepting the work, then convert in the background. The fal result URL is temporary; fetch it promptly. Deduplicate submissions by `jobId`, because fal may retry a callback if dispatch acknowledgement is lost.
+The worker should respond with `202 Accepted` after durably accepting the work, then convert in the background. The fal result URL is temporary; fetch it promptly. Deduplicate submissions by `jobId`: the fal webhook retries a timed-out dispatch up to two additional times, and fal itself may retry callback delivery if acknowledgement is lost.
 
 ## Worker-to-app callback
 
