@@ -9,11 +9,32 @@ From `services/mesh-worker`:
 ```sh
 python -m venv .venv
 # Activate the virtual environment, then:
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
 uvicorn main:app --reload
 ```
 
 The service requires Python 3.10 or newer. `rtree` provides the spatial index used by thin-wall checks. Blender must be installed on `PATH` to use FBX export.
+
+## Docker image
+
+The production image uses Python 3.11 slim and the official Blender 4.5.17
+Linux x64 archive. The archive is verified against Blender's published SHA-256
+manifest during the build. The final image runs as an unprivileged user and
+does not include development dependencies or the Blender download archive.
+The Blender archive currently targets `linux/amd64`.
+
+From this directory, build and start the worker:
+
+```sh
+docker build -t image2print-mesh-worker .
+docker run --rm -p 8000:8000 image2print-mesh-worker
+```
+
+The container serves `/health` on port 8000 and has a Docker health check for
+that route. The API process starts without launching Blender; Blender is
+started only when an FBX export is requested. For local development, install
+`requirements-dev.txt` to include pytest. The production image installs only
+`requirements.txt`.
 
 ## Endpoints
 
