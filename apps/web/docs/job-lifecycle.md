@@ -23,6 +23,7 @@ Apply database migrations before deploying; see [Database migrations](migrations
 | `POST /api/jobs` | Accepts multipart `image` and optional `preset`. Validates PNG/JPEG/WebP format, file signature, and the 10 MiB upload limit. Stores the image, creates a job, submits fal.ai work, and returns `{ "jobId": "…" }` with HTTP 202. |
 | `GET /api/jobs` | Returns `{ "jobs": [...] }` with up to ten newest jobs for the current browser-session cookie. Responses are private and not cached. |
 | `GET /api/jobs/[id]` | Returns one job's status, preset, asset URLs, metadata, timestamps, and any error. Unknown IDs return 404. |
+| `GET /api/health` | Deep-checks PostgreSQL, S3 bucket access, and the worker `/health` route. Returns 200 when all pass or 503 when a dependency is unavailable. |
 | `POST /api/jobs/[id]/retry` | Retries a failed job from the same browser session using its stored source image and original preset. Other statuses return 409. |
 | `POST /api/webhooks/fal` | Verifies fal.ai's ED25519 signature and the job-scoped callback token, then dispatches successful results to the worker. |
 | `POST /api/webhooks/worker` | Authenticates the worker bearer token, validates artifact URLs and metadata, and marks the job `ready` or `failed`. |
@@ -77,9 +78,9 @@ both presets. The script observes each database transition from `queued` to
 `generating`, `converting`, and `ready`, then checks that the job endpoint and
 all four artifact URLs return HTTP 200 with non-zero content sizes.
 
-Set `E2E_IMAGE_PATH` to a local PNG, JPG, or WebP fixture. The script reads
-`DATABASE_URL` and other service credentials from `.env`, uses `E2E_BASE_URL`
-or `http://localhost:3000`, and times out after 30 minutes by default. The
+Set `E2E_IMAGE_PATH` to a local PNG, JPG, or WebP fixture and explicitly set
+`E2E_BASE_URL` to the app instance you intend to exercise. The script reads
+`DATABASE_URL` and other service credentials from `.env` and times out after 30 minutes by default. The
 deployed worker must implement `/convert` and make its S3 output URLs readable
 to the test process. Since each run submits five fal.ai generations, execution
 requires the explicit opt-in `E2E_ALLOW_PAID_GENERATIONS=1`.
@@ -88,5 +89,6 @@ requires the explicit opt-in `E2E_ALLOW_PAID_GENERATIONS=1`.
 E2E_ALLOW_PAID_GENERATIONS=1 E2E_IMAGE_PATH=./fixtures/e2e.png npm run test:e2e
 ```
 
-In PowerShell, set `$env:E2E_ALLOW_PAID_GENERATIONS = '1'` and
+In PowerShell, set `$env:E2E_ALLOW_PAID_GENERATIONS = '1'`,
+`$env:E2E_BASE_URL = 'https://your-staging-domain.example'`, and
 `$env:E2E_IMAGE_PATH = '.\fixtures\e2e.png'`, then run `npm run test:e2e`.

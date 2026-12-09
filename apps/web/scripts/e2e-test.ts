@@ -8,7 +8,6 @@ import postgres from 'postgres'
 const PRESETS = ['game_asset', '3d_print', 'game_asset', '3d_print', 'game_asset'] as const
 const EXPECTED_STATES = ['queued', 'generating', 'converting', 'ready']
 const REQUIRED_ARTIFACTS = ['glbUrl', 'fbxUrl', 'objUrl', 'stlUrl'] as const
-const DEFAULT_BASE_URL = 'http://localhost:3000'
 const DEFAULT_POLL_INTERVAL_MS = 100
 const DEFAULT_TIMEOUT_MS = 30 * 60 * 1000
 
@@ -194,7 +193,7 @@ async function main() {
     throw new Error('This test submits five fal.ai jobs. Set E2E_ALLOW_PAID_GENERATIONS=1 to confirm and continue.')
   }
 
-  const baseUrl = validateBaseUrl(process.env.E2E_BASE_URL?.trim() || DEFAULT_BASE_URL)
+  const baseUrl = validateBaseUrl(requiredEnv('E2E_BASE_URL'))
   const databaseUrl = requiredEnv('DATABASE_URL')
   const imagePath = resolve(requiredEnv('E2E_IMAGE_PATH'))
   const contentType = imageType(imagePath)

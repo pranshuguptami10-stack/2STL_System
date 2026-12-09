@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { eq } from 'drizzle-orm'
 import { z } from 'zod'
 import { jobRecords } from '../../../../db/schema'
+import { logger } from '../../../../../lib/logger'
 
 export const runtime = 'nodejs'
 
@@ -33,7 +34,7 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
     }
     return NextResponse.json({ ...job, assets, outputUrl: assets.glbUrl ?? null })
   } catch (error) {
-    console.error('Failed to read conversion job', error)
+    logger.error('jobs.read_failed', error, { jobId: parsed.data.id })
     return NextResponse.json({ error: 'Could not read job status.' }, { status: 503 })
   }
 }

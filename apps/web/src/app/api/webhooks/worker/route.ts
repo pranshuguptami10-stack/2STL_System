@@ -3,6 +3,7 @@ import { and, eq } from 'drizzle-orm'
 import { z } from 'zod'
 import { jobRecords } from '../../../../db/schema'
 import { readBoundedRequestBody, RequestBodyTooLargeError, verifyWorkerWebhookSecret } from '../../../../../lib/webhook-auth'
+import { logger } from '../../../../../lib/logger'
 
 export const runtime = 'nodejs'
 
@@ -40,7 +41,7 @@ export async function POST(request: Request) {
   try {
     authenticated = verifyWorkerWebhookSecret(request)
   } catch (error) {
-    console.error('Worker webhook secret is unavailable', error)
+    logger.error('webhook.worker_secret_unavailable', error)
     return NextResponse.json({ error: 'Webhook authentication is not configured.' }, { status: 503 })
   }
   if (!authenticated) return NextResponse.json({ error: 'Invalid worker webhook authorization.' }, { status: 401 })
@@ -98,7 +99,7 @@ export async function POST(request: Request) {
     }
     return NextResponse.json({ received: true, jobId: updated.id, status: workerFailed ? 'failed' : 'ready' })
   } catch (error) {
-    console.error('Failed to store mesh worker result', error)
+    logger.error('webhook.worker_result_store_failed', error, { jobId: result.jobId, status: result.status })
     return NextResponse.json({ error: 'Could not update the job with worker results.' }, { status: 503 })
   }
 }

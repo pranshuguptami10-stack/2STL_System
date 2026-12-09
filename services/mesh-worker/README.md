@@ -18,7 +18,8 @@ uvicorn main:app --reload
 The service requires Python 3.10 or newer. `rtree` provides the spatial index
 used by thin-wall checks. Blender must be installed on `PATH` for FBX export.
 The development requirements include pytest; the production requirements do
-not.
+not. Configure S3 values from `.env.example` in the process environment or
+your deployment secret manager; the worker does not load a local `.env` file.
 
 ## Run with Docker
 
@@ -87,7 +88,9 @@ worker's GLB, OBJ, FBX, and STL outputs. Each upload sets a format-specific
 Configure `S3_BUCKET` and credentials through `S3_ACCESS_KEY_ID` /
 `S3_SECRET_ACCESS_KEY`, the standard AWS credential chain, or an attached
 runtime role. `S3_REGION` defaults to `us-east-1`; set `S3_ENDPOINT` for
-MinIO or another compatible service. Example for a future conversion flow:
+MinIO or another compatible service. Set `S3_FORCE_PATH_STYLE=true` for
+providers that require path-style bucket addressing, such as common R2
+configurations. Example for a future conversion flow:
 
 ```python
 from storage import upload_artifacts
@@ -119,6 +122,8 @@ with a reason if the file is invalid.
 
 `processor.py` contains GLB loading, repair, print normalization, inspection,
 and OBJ/STL serialization. `blender_export.py` is the Blender-side FBX script.
+`observability.py` configures JSON logs for the worker and its HTTP request
+middleware.
 
 Run the worker tests from this directory with:
 

@@ -3,21 +3,52 @@
 from __future__ import annotations
 
 import subprocess
+import logging
+import time
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Annotated, Literal
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, HTTPException, Request, Response, UploadFile
 from fastapi.responses import StreamingResponse
+from starlette.middleware.base import RequestResponseEndpoint
 
 from processor import check_manifoldness, export_fbx, export_mesh, load_glb, process_for_printing, repair_mesh
+from observability import configure_json_logging
+
+configure_json_logging()
+request_logger = logging.getLogger("mesh_worker.requests")
 
 app = FastAPI(
     title="Image2Print Mesh Worker",
     version="0.1.0",
     description="Validate and export uploaded GLB meshes.",
 )
+
+
+@app.middleware("http")
+async def log_request_result(request: Request, call_next: RequestResponseEndpoint) -> Response:
+    started = time.perf_counter()
+    try:
+        response = await call_next(request)
+    except Exception:
+        request_logger.exception(
+            "http.request.failed",
+            extra={"event": "http.request.failed", "method": request.method, "path": request.url.path},
+        )
+        raise
+    request_logger.info(
+        "http.request.completed",
+        extra={
+            "event": "http.request.completed",
+            "method": request.method,
+            "path": request.url.path,
+            "status_code": response.status_code,
+            "duration_ms": round((time.perf_counter() - started) * 1000, 2),
+        },
+    )
+    return response
 
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 EXPORT_MEDIA_TYPES = {"obj": "text/plain; charset=utf-8", "stl": "model/stl"}

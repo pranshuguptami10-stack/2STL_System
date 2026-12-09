@@ -1,7 +1,7 @@
 import 'server-only'
 import { randomUUID } from 'node:crypto'
 import { basename, extname } from 'node:path'
-import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3'
+import { DeleteObjectCommand, GetObjectCommand, HeadBucketCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 
 const UPLOAD_CONTENT_TYPES = new Set([
@@ -30,15 +30,26 @@ function requiredEnv(name: string) {
 function getStorageClient() {
   if (cachedClient) return cachedClient
   const endpoint = process.env.S3_ENDPOINT?.trim()
+  const accessKeyId = process.env.S3_ACCESS_KEY_ID?.trim()
+  const secretAccessKey = process.env.S3_SECRET_ACCESS_KEY?.trim()
+  if (Boolean(accessKeyId) !== Boolean(secretAccessKey)) {
+    throw new Error('Set both S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY, or use the AWS credential provider chain.')
+  }
   cachedClient = new S3Client({
     region: process.env.S3_REGION?.trim() || 'us-east-1',
     ...(endpoint ? { endpoint, forcePathStyle: process.env.S3_FORCE_PATH_STYLE !== 'false' } : {}),
-    credentials: {
-      accessKeyId: requiredEnv('S3_ACCESS_KEY_ID'),
-      secretAccessKey: requiredEnv('S3_SECRET_ACCESS_KEY'),
-    },
+    ...(accessKeyId && secretAccessKey ? { credentials: { accessKeyId, secretAccessKey } } : {}),
   })
   return cachedClient
+}
+
+/** Check bucket access without listing or reading object contents. */
+export async function checkBucketAccess(timeoutMs = 2500) {
+  const bucket = requiredEnv('S3_BUCKET')
+  await getStorageClient().send(
+    new HeadBucketCommand({ Bucket: bucket }),
+    { abortSignal: AbortSignal.timeout(timeoutMs) },
+  )
 }
 
 function safeFileName(fileName: string) {

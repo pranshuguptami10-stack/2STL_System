@@ -6,6 +6,7 @@ import { jobPresets } from '@image2print/shared'
 import { jobRecords } from '../../../db/schema'
 import { getBrowserSessionId, setBrowserSessionCookie } from '../../../../lib/job-session'
 import { submitFalJob } from '../../../../lib/fal-jobs'
+import { logger } from '../../../../lib/logger'
 
 export const runtime = 'nodejs'
 export const maxDuration = 60
@@ -54,7 +55,7 @@ export async function GET(request: Request) {
     }))
     return NextResponse.json({ jobs: recentJobs }, { headers: { 'Cache-Control': 'private, no-store' } })
   } catch (error) {
-    console.error('Failed to list recent conversion jobs', error)
+    logger.error('jobs.list_failed', error)
     return NextResponse.json({ error: 'Could not list recent jobs.' }, { status: 503, headers: { 'Cache-Control': 'private, no-store' } })
   }
 }
@@ -104,16 +105,16 @@ export async function POST(request: Request) {
       body: new Uint8Array(await image.arrayBuffer()),
     })
   } catch (error) {
-    console.error('Failed to store job input image', error)
+    logger.error('jobs.input_upload_failed', error)
     return NextResponse.json({ error: 'Could not upload the image. Check server storage configuration.' }, { status: 503 })
   }
 
   try {
     await db.insert(jobRecords).values({ id: jobId, inputImageKey, browserSessionId, preset, status: 'queued' })
   } catch (error) {
-    console.error('Failed to create queued job', error)
+    logger.error('jobs.create_record_failed', error)
     const { deletePrivateObject } = await import('../../../../lib/storage')
-    await deletePrivateObject(inputImageKey).catch((cleanupError) => console.error('Failed to clean up orphaned input image', cleanupError))
+    await deletePrivateObject(inputImageKey).catch((cleanupError) => logger.error('jobs.input_cleanup_failed', cleanupError))
     return NextResponse.json({ error: 'Could not create the job. Check database configuration.' }, { status: 503 })
   }
 
@@ -125,7 +126,7 @@ export async function POST(request: Request) {
     return setBrowserSessionCookie(NextResponse.json({ jobId }, { status: 202 }), browserSessionId)
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Could not submit the fal.ai request.'
-    console.error('Failed to submit job to fal.ai', error)
+    logger.error('jobs.fal_submission_failed', error, { jobId, preset })
     await db.update(jobRecords)
       .set({ status: 'failed', errorMessage: message.slice(0, 1000) })
       .where(eq(jobRecords.id, jobId))
