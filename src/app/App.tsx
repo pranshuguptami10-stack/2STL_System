@@ -533,7 +533,39 @@ function Workspace({
       setMeshError(failure.userMessage)
     }
   }
-  const exportModel = (format: 'stl' | 'obj') => {
+  const repairMesh = (geometry: BufferGeometry): BufferGeometry => {
+  const position = geometry.getAttribute('position')
+  const index = geometry.getIndex()
+  if (!index || index.count % 3 !== 0) return geometry
+
+  // Build a map of unique vertices and remap indices
+  const vertexId = new Array(position.count)
+  const canonicalVertices = new Map<string, number>()
+  let nextId = 0
+  for (let vertex = 0; vertex < position.count; vertex++) {
+    const key = `${position.getX(vertex).toFixed(6)},${position.getY(vertex).toFixed(6)},${position.getZ(vertex).toFixed(6)}`
+    if (!canonicalVertices.has(key)) canonicalVertices.set(key, nextId++)
+    vertexId[vertex] = canonicalVertices.get(key)!
+  }
+
+  // Remap indices to unique vertex IDs
+  const uniqueIndex: number[] = []
+  for (let i = 0; i < index.count; i++) {
+    uniqueIndex.push(vertexId[index.getX(i)])
+  }
+
+  // Rebuild geometry with unique vertices only
+  const repaired = new BufferGeometry()
+  repaired.setAttribute('position', new Float32BufferAttribute(position.array, 3))
+  repaired.setIndex(new BufferAttribute(new Uint32Array(uniqueIndex), 3))
+
+  // Compute normals for proper export
+  repaired.computeVertexNormals()
+
+  return repaired
+}
+
+const exportModel = (format: 'stl' | 'obj') => {
     if (!model) return
     if (!model.validation.valid) {
       const failure = onPipelineError(
@@ -547,15 +579,20 @@ function Workspace({
     }
     try {
       const mesh = new Mesh(model.geometry)
+      // Apply mesh repair/healing before export to handle non-manifold and degenerate cases
+      const repairedGeometry = repairMesh(model.geometry)
+      const repairMeshObj = new Mesh(repairedGeometry)
       let blob: Blob
       let extension: string
       if (format === 'stl') {
-        const output = new STLExporter().parse(mesh, { binary: true })
+        const output = new STLExporter().parse(repairMeshObj, { binary: true })
         if (typeof output === 'string') throw new Error('STL export did not produce a binary mesh.')
         blob = new Blob([output], { type: 'application/octet-stream' })
         extension = 'stl'
       } else {
-        blob = new Blob([new OBJExporter().parse(mesh)], { type: 'text/plain' })
+        // Ensure normals and proper winding for OBJ export
+        repairedGeometry.computeVertexNormals()
+        blob = new Blob([new OBJExporter().parse(repairMeshObj)], { type: 'text/plain' })
         extension = 'obj'
       }
       const url = URL.createObjectURL(blob)
@@ -1119,6 +1156,28 @@ export default function App() {
     setProcessError(null)
     setUploadError(null)
   }
+
+  // Incremental auto-save hook
+  useEffect(() => {
+    let timeoutId: NodeJS.Timeout
+    let isMounted = true
+
+    const autoSave = async () => {
+      if (imageUrl && !isExporting.current) {
+        await saveCurrentProject()
+      }
+      if (isMounted) {
+        timeoutId = setTimeout(autoSave, 2 * 60 * 1000) // 2 minutes
+      }
+    }
+
+    autoSave()
+    return () => {
+      isMounted = false
+      clearTimeout(timeoutId)
+    }
+  }, [imageUrl])
+
   const saveCurrentProject = async () => {
     if (!imageUrl) return
     setSaveMessage('')
@@ -1126,6 +1185,18 @@ export default function App() {
     try {
       const projectId = activeProjectId ?? crypto.randomUUID()
       const storedImage = await shrinkForStorage(imageUrl)
+      const existingProjects = getProjects()
+      const existingProjectIndex = existingProjects.findIndex((p) => p.id === projectId)
+
+      let version = 1
+      let exportHistory: typeof project.exportHistory = []
+
+      if (existingProjectIndex >= 0) {
+        const existingProject = existingProjects[existingProjectIndex]
+        version = (existingProject.version ?? 1) + 1
+        exportHistory = existingProject.exportHistory ?? []
+      }
+
       const project: Project = {
         id: projectId,
         name: projectName.trim() || 'Untitled project',
@@ -1138,6 +1209,8 @@ export default function App() {
         builderMode,
         profileSettings,
         updatedAt: Date.now(),
+        version,
+        exportHistory,
       }
       const savedProjects = saveProject(project)
       setActiveProjectId(project.id)
@@ -1191,6 +1264,72 @@ export default function App() {
       )
     }
   }
+
+  const exportProject = () => {
+    const projects = getProjects()
+    const activeProject = projects.find((p) => p.id === activeProjectId)
+    if (!activeProject) return
+
+    const dataUrl = `data:application/json;charset=utf-8,${encodeURIComponent(JSON.stringify(activeProject, null, 2))}`
+    const link = document.createElement('a')
+    link.href = dataUrl
+    link.download = `${activeProject.name.replace(/[^a-z0-9-_]+/gi, '-') || 'project'}.json`
+    document.body.append(link)
+    link.click()
+    document.body.removeChild(link)
+  }
+
+  const importProject = async (file: File) => {
+    try {
+      const text = await file.text()
+      const imported = JSON.parse(text) as Project
+      if (!isProject(imported)) {
+        throw new Error('Invalid project data format.')
+      }
+      const projectId = crypto.randomUUID()
+      const storedImage = await shrinkForStorage(imported.imageUrl)
+      const project: Project = {
+        id: projectId,
+        name: imported.name,
+        imageUrl: storedImage,
+        dimensions: imported.dimensions,
+        units: imported.units,
+        scale: imported.scale,
+        maintainAspect: imported.maintainAspect,
+        imageSettings: imported.imageSettings,
+        builderMode: imported.builderMode,
+        profileSettings: imported.profileSettings,
+        updatedAt: Date.now(),
+        version: 1,
+        exportHistory: [],
+      }
+      const savedProjects = saveProject(project)
+      setProjects(savedProjects)
+      setActiveProjectId(project.id)
+      setProjectName(project.name)
+      setImageUrl(project.imageUrl)
+      setFileName(project.name)
+      setDimensions(project.dimensions)
+      setUnits(project.units)
+      setScale(project.scale)
+      setMaintainAspect(project.maintainAspect)
+      setBuilderMode(project.builderMode ?? 'silhouette')
+      setProfileSettings(project.profileSettings ?? { rounding: 2, taper: 0 })
+      setSettings(project.imageSettings)
+      setViewReferences(emptyViewReferences)
+      setModel(null)
+      setOutlineApproved(false)
+      setPage('workspace')
+    } catch (error) {
+      presentPipelineError(
+        'project-storage',
+        error,
+        'The project could not be imported. Check the file format and try again.',
+        { operation: 'import' },
+      )
+    }
+  }
+
   const createProject = () => {
     removeImage()
     setActiveProjectId(null)

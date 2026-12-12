@@ -1,7 +1,18 @@
 import type { Project } from '../../shared/types'
 
-const STORAGE_KEY = 'image2print.projects.v1'
+const STORAGE_KEY = 'image2print.projects.v2'
 const MAX_PROJECTS = 12
+
+function isExportHistory(value: unknown): value is NonNullable<Project['exportHistory']> {
+  if (!Array.isArray(value)) return false
+  return value.every((item) =>
+    isRecord(item) &&
+    typeof item.date === 'number' && Number.isFinite(item.date) &&
+    (item.format === 'stl' || item.format === 'obj') &&
+    typeof item.triangleCount === 'number' && Number.isFinite(item.triangleCount) &&
+    typeof item.fileSize === 'number' && Number.isFinite(item.fileSize)
+  )
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
@@ -63,7 +74,9 @@ function isProject(value: unknown): value is Project {
     isImageSettings(value.imageSettings) &&
     (value.builderMode === undefined || value.builderMode === 'silhouette' || value.builderMode === 'multi-view') &&
     (value.profileSettings === undefined || isProfileSettings(value.profileSettings)) &&
-    typeof value.updatedAt === 'number' && Number.isFinite(value.updatedAt) && value.updatedAt > 0
+    typeof value.updatedAt === 'number' && Number.isFinite(value.updatedAt) && value.updatedAt > 0 &&
+    (value.version === undefined || typeof value.version === 'number' && Number.isFinite(value.version)) &&
+    (value.exportHistory === undefined || isExportHistory(value.exportHistory))
 }
 
 export function getProjects(): Project[] {

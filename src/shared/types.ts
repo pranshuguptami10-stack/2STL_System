@@ -56,4 +56,6 @@ export interface Project {
   builderMode?: BuilderMode
   profileSettings?: ProfileSettings
   updatedAt: number
+  version?: number
+  exportHistory?: { date: number; format: 'stl' | 'obj'; triangleCount: number; fileSize: number }[]
 }
