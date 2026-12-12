@@ -1,0 +1,8 @@
+torch>=2.3.0
+torchvision>=0.18.0
+open3d>=0.18.0
+pyvista>=0.33.1
+numpy>=1.24.0
+opencv-python>=4.8.0
+Pillow>=10.0.0
+tifffile>=2023.1.0

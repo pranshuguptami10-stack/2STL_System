@@ -1,0 +1,14 @@
+{
+  "runpod": {
+    "instance_type": "rtdl-nvidia-rtx-a6000:2",  // A6000 48GB or RTX 4090 24GB
+    "cpu": 8,
+    "memory": 32,
+    "volume_gb": 500,
+    "docker_image": "your-registry/2stl-gpu-worker:latest",
+    "init_script": "pip install -r /app/requirements.txt && python -m spacy download en_core_web_sm 2>/dev/null || true"
+  },
+  "environment": {
+    "PYTHONUNBUFFERED": "1",
+    "PORT": "8080"
+  }
+}

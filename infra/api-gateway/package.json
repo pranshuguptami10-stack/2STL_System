@@ -1,0 +1,18 @@
+{
+  "name": "2stl-api-gateway",
+  "version": "1.0.0",
+  "description": "API Gateway + Lambda Presigner for 2STL GPU Cloud Pipeline",
+  "type": "module",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "deploy": "echo 'Use AWS SAM or Serverless framework to deploy'"
+  },
+  "dependencies": {
+    "aws-sdk": "^3.600.0",
+    "express": "^4.18.2",
+    "cors": "^2.8.5",
+    "uuid": "^9.0.0",
+    "joi": "^17.11.0"
+  }
+}

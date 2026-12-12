@@ -19,6 +19,8 @@ import type { AiSegmentationProgress, ForegroundMask } from '../features/image-p
 import { PipelineError, reportPipelineError, wrapPipelineError } from '../shared/errors/pipelineErrors'
 import type { PipelineContext, PipelineStage } from '../shared/errors/pipelineErrors'
 import { deleteProject, getProjects, saveProject } from '../features/projects/projects'
+import { CloudComputeClient } from '../utils/cloudApiClient'
+import { sanitizeFilename, validateFileExtension } from '../utils/cloudFile'
 import type { BuilderMode, CropRegion, Dimensions, ImageSettings, ProcessedImage, ProfileSettings, Project } from '../shared/types'
 
 type Page = 'home' | 'workspace' | 'projects'
@@ -636,7 +638,9 @@ function Workspace({
   return repaired
 }
 
-const exportModel = (format: 'stl' | 'obj') => {
+const cloudClient = new CloudComputeClient(process.env.REACT_APP_API_BASE_URL || '')
+
+const exportModel = async (format: 'stl' | 'obj') => {
     if (!model) return
     if (!model.validation.valid) {
       const failure = onPipelineError(
@@ -649,31 +653,48 @@ const exportModel = (format: 'stl' | 'obj') => {
       return
     }
     try {
-      const mesh = new Mesh(model.geometry)
       // Apply mesh repair/healing before export to handle non-manifold and degenerate cases
       const repairedGeometry = repairMesh(model.geometry)
       const repairMeshObj = new Mesh(repairedGeometry)
-      let blob: Blob
-      let extension: string
+
+      // Option 1: Local export (original behavior)
       if (format === 'stl') {
         const output = new STLExporter().parse(repairMeshObj, { binary: true })
         if (typeof output === 'string') throw new Error('STL export did not produce a binary mesh.')
-        blob = new Blob([output], { type: 'application/octet-stream' })
-        extension = 'stl'
+        const blob = new Blob([output], { type: 'application/octet-stream' })
+        const url = URL.createObjectURL(blob)
+        const link = document.createElement('a')
+        link.href = url
+        link.download = `${projectName.trim().replace(/[^a-z0-9-_]+/gi, '-') || 'image2print-model'}.stl`
+        document.body.append(link)
+        link.click()
+        link.remove()
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000)
       } else {
         // Ensure normals and proper winding for OBJ export
         repairedGeometry.computeVertexNormals()
-        blob = new Blob([new OBJExporter().parse(repairMeshObj)], { type: 'text/plain' })
-        extension = 'obj'
+        const blob = new Blob([new OBJExporter().parse(repairMeshObj)], { type: 'text/plain' })
+        const url = URL.createObjectURL(blob)
+        const link = document.createElement('a')
+        link.href = url
+        link.download = `${projectName.trim().replace(/[^a-z0-9-_]+/gi, '-') || 'image2print-model'}.obj`
+        document.body.append(link)
+        link.click()
+        link.remove()
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000)
       }
-      const url = URL.createObjectURL(blob)
-      const link = document.createElement('a')
-      link.href = url
-      link.download = `${projectName.trim().replace(/[^a-z0-9-_]+/gi, '-') || 'image2print-model'}.${extension}`
-      document.body.append(link)
-      link.click()
-      link.remove()
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+
+      // Option 2: Cloud GPU export (if user prefers cloud pipeline)
+      // TODO: Add cloud export button/confirmation UI separate from local export
+      // const cloudResult = await cloudClient.getUploadUrl({
+      //   projectId: projectId || 'temp',
+      //   filename: `${projectName}.stl`,
+      //   mimeType: 'application/octet-stream',
+      // })
+      // // Upload the repaired geometry to S3 presigned URL
+      // // ... trigger GPU pipeline via S3 event → RunPod/Replicate/Modal
+      // // ... download result from S3 models/ prefix
+
     } catch (error) {
       const failure = onPipelineError(
         format === 'stl' ? 'stl-export' : 'obj-export',
