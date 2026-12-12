@@ -36,6 +36,13 @@ export interface ProfileOptions {
   taper: number
 }
 
+export type GeometryUnit = 'mm' | 'cm' | 'm'
+
+export interface ModelGenerationOptions {
+  /** Unit used by the requested dimensions. Output geometry and dimensions are always millimeters. */
+  units?: GeometryUnit
+}
+
 interface Contour {
   points: Point[]
   area: number
@@ -63,10 +70,15 @@ function samePoint(a: Point, b: Point) {
 }
 
 function cleanContour(input: Point[], contourIndex: number): Point[] {
+  if (!Array.isArray(input)) {
+    throw new Error(`Contour ${contourIndex + 1} must be an array of 2D points.`)
+  }
   const points: Point[] = []
-  for (const point of input) {
-    if (!Number.isFinite(point[0]) || !Number.isFinite(point[1])) {
-      throw new Error(`Contour ${contourIndex + 1} contains a non-finite coordinate.`)
+  for (let pointIndex = 0; pointIndex < input.length; pointIndex++) {
+    const point = input[pointIndex]
+    if (!Array.isArray(point) || point.length !== 2 ||
+      !Number.isFinite(point[0]) || !Number.isFinite(point[1])) {
+      throw new Error(`Point ${pointIndex + 1} in contour ${contourIndex + 1} must contain two finite coordinates.`)
     }
     if (!points.length || !samePoint(point, points[points.length - 1])) {
       points.push([point[0], point[1]])
@@ -174,6 +186,14 @@ function boundsOverlap(a: Contour['bounds'], b: Contour['bounds']) {
     a.maxY >= b.minY - COORDINATE_EPSILON
 }
 
+function containmentState(inner: Contour, outer: Contour): 'contained' | 'outside' | 'ambiguous' {
+  if (!boundsContain(outer.bounds, inner.bounds)) return 'outside'
+  const inside = inner.points.map((point) => pointInPolygon(point, outer.points))
+  if (inside.every(Boolean)) return 'contained'
+  if (inside.every((value) => !value)) return 'outside'
+  return 'ambiguous'
+}
+
 function pointInPolygon(point: Point, polygon: Point[]) {
   let inside = false
   for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
@@ -205,7 +225,7 @@ function contoursTouch(a: Contour, b: Contour) {
 }
 
 function classifyContours(contours: Point[][]): Contour[] {
-  if (!contours.length) throw new Error('No silhouette contours were found.')
+  if (!Array.isArray(contours) || !contours.length) throw new Error('No silhouette contours were found.')
   const normalized = contours.map((contour, index) => {
     const points = cleanContour(contour, index)
     if (selfIntersects(points)) {
@@ -231,8 +251,11 @@ function classifyContours(contours: Point[][]): Contour[] {
     let parent: number | null = null
     for (let candidate = 0; candidate < normalized.length; candidate++) {
       if (candidate === index || normalized[candidate].area <= contour.area) continue
-      if (!boundsContain(normalized[candidate].bounds, contour.bounds)) continue
-      if (pointInPolygon(contour.points[0], normalized[candidate].points) &&
+      const state = containmentState(contour, normalized[candidate])
+      if (state === 'ambiguous') {
+        throw new Error(`Contours ${index + 1} and ${candidate + 1} overlap without a clear containment relationship. Adjust threshold so each region is clearly separated.`)
+      }
+      if (state === 'contained' &&
         (parent === null || normalized[candidate].area < normalized[parent].area)) {
         parent = candidate
       }
@@ -546,7 +569,20 @@ export function validateMesh(geometry: BufferGeometry): MeshValidation {
   }
 }
 
-function generateModelInternal(contours: Point[][], dimensions: ModelDimensions): GeneratedModel {
+function generateModelInternal(
+  contours: Point[][],
+  requestedDimensions: ModelDimensions,
+  options: ModelGenerationOptions = {},
+): GeneratedModel {
+  const unitToMm: Record<GeometryUnit, number> = { mm: 1, cm: 10, m: 1000 }
+  const units = options.units ?? 'mm'
+  const unitScale = unitToMm[units]
+  if (!unitScale) throw new PipelineError('dimension-validation', 'INVALID_DIMENSION_UNIT', 'Choose millimeters, centimeters, or meters for the model dimensions.', `Unsupported geometry unit: ${String(units)}.`)
+  const dimensions = {
+    length: requestedDimensions.length * unitScale,
+    width: requestedDimensions.width * unitScale,
+    height: requestedDimensions.height * unitScale,
+  }
   if (Object.values(dimensions).some((value) => !Number.isFinite(value) || value <= 0)) {
     throw new PipelineError(
       'dimension-validation',
@@ -588,10 +624,15 @@ function generateModelInternal(contours: Point[][], dimensions: ModelDimensions)
   }
   const shapeScaleX = dimensions.length / sourceWidth
   const shapeScaleY = dimensions.width / sourceHeight
-  const pointToModel = ([x, y]: Point): Point => [
-    (x - bounds.minX) * shapeScaleX - dimensions.length / 2,
-    (bounds.maxY - y) * shapeScaleY - dimensions.width / 2,
-  ]
+  const pointToModel = (point: Point): Point => {
+    const [x, y] = point
+    // Image coordinates have a top-left origin and downward Y; model space is
+    // centered with upward Y. Scale into the normalized millimeter space.
+    return [
+      (x - bounds.minX) * shapeScaleX - dimensions.length / 2,
+      (bounds.maxY - y) * shapeScaleY - dimensions.width / 2,
+    ]
+  }
 
   const positions: number[] = []
   const indices: number[] = []
@@ -774,22 +815,21 @@ function generateModelInternal(contours: Point[][], dimensions: ModelDimensions)
   }
 
   const geometry = new BufferGeometry()
-  geometry.setAttribute('position', new Float32BufferAttribute(positions, 3))
-  geometry.setIndex(indices)
-  geometry.computeVertexNormals()
-  geometry.computeBoundingBox()
-  const validation = validateMesh(geometry)
-  const actualBounds = geometry.boundingBox
-  const dimensionMismatch = actualBounds && ([
-    actualBounds.max.x - actualBounds.min.x,
-    actualBounds.max.y - actualBounds.min.y,
-    actualBounds.max.z - actualBounds.min.z,
-  ] as const).some((actual, index) => {
-    const requested = [dimensions.length, dimensions.width, dimensions.height][index]
-    return Math.abs(actual - requested) > Math.max(1e-4, requested * 1e-5)
-  })
-  if (!validation.valid || dimensionMismatch) {
-    geometry.dispose()
+  try {
+    geometry.setAttribute('position', new Float32BufferAttribute(positions, 3))
+    geometry.setIndex(indices)
+    geometry.computeVertexNormals()
+    geometry.computeBoundingBox()
+    const validation = validateMesh(geometry)
+    const actualBounds = geometry.boundingBox
+    const dimensionMismatch = actualBounds && ([
+      actualBounds.max.x - actualBounds.min.x,
+      actualBounds.max.y - actualBounds.min.y,
+      actualBounds.max.z - actualBounds.min.z,
+    ] as const).some((actual, index) => {
+      const requested = [dimensions.length, dimensions.width, dimensions.height][index]
+      return Math.abs(actual - requested) > Math.max(1e-4, requested * 1e-5)
+    })
     if (dimensionMismatch) {
       throw new PipelineError(
         'geometry-bounds',
@@ -798,24 +838,33 @@ function generateModelInternal(contours: Point[][], dimensions: ModelDimensions)
         `Requested bounds ${dimensions.length} × ${dimensions.width} × ${dimensions.height} mm; generated bounds did not match within tolerance.`,
       )
     }
-    throw new PipelineError(
-      'mesh-validation',
-      'MESH_VALIDATION_FAILED',
-      `The generated 3D model did not pass printability checks: ${validation.errors.join(' ')} Adjust the outline or dimensions and regenerate.`,
-      `Mesh validation rejected ${indices.length / 3} triangles: ${validation.errors.join(' ')}`,
-    )
-  }
-  return {
-    geometry,
-    triangleCount: indices.length / 3,
-    dimensions: { ...dimensions },
-    validation,
+    if (!validation.valid) {
+      throw new PipelineError(
+        'mesh-validation',
+        'MESH_VALIDATION_FAILED',
+        `The generated 3D model did not pass printability checks: ${validation.errors.join(' ')} Adjust the outline or dimensions and regenerate.`,
+        `Mesh validation rejected ${indices.length / 3} triangles: ${validation.errors.join(' ')}`,
+      )
+    }
+    return {
+      geometry,
+      triangleCount: indices.length / 3,
+      dimensions: { ...dimensions },
+      validation,
+    }
+  } catch (error) {
+    geometry.dispose()
+    throw error
   }
 }
 
-export function generateModel(contours: Point[][], dimensions: ModelDimensions): GeneratedModel {
+export function generateModel(
+  contours: Point[][],
+  dimensions: ModelDimensions,
+  options: ModelGenerationOptions = {},
+): GeneratedModel {
   try {
-    return generateModelInternal(contours, dimensions)
+    return generateModelInternal(contours, dimensions, options)
   } catch (error) {
     throw wrapPipelineError(
       'geometry-extrusion',

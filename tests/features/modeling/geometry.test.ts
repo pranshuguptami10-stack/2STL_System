@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { BufferGeometry, Float32BufferAttribute, Mesh } from 'three'
+import { BufferGeometry, Float32BufferAttribute, Mesh, Vector3 } from 'three'
 import { STLExporter } from 'three/examples/jsm/exporters/STLExporter.js'
 import { generateModel, generateProfileModel, validateMesh } from '../../../src/features/modeling/geometry'
 import type { Point } from '../../../src/shared/types'
@@ -95,6 +95,57 @@ describe('printable silhouette extrusion', () => {
     expect(result.triangleCount).toBeGreaterThan(100)
   })
 
+  it('converts requested centimeter dimensions into millimeter geometry', () => {
+    const result = generateModel(
+      [[[0, 0], [10, 0], [10, 8], [0, 8]]],
+      { length: 8, width: 6, height: 2 },
+      { units: 'cm' },
+    )
+    expect(result.validation.valid, result.validation.errors.join(' ')).toBe(true)
+    expect(result.dimensions).toEqual({ length: 80, width: 60, height: 20 })
+    result.geometry.computeBoundingBox()
+    expect(result.geometry.boundingBox!.getSize(new Vector3()).toArray())
+      .toEqual([expect.closeTo(80, 4), expect.closeTo(60, 4), expect.closeTo(20, 4)])
+    result.geometry.dispose()
+  })
+
+  it('defaults requested dimensions to millimeters and centers the image-space transform', () => {
+    const result = generateModel(
+      [[[0, 0], [10, 0], [10, 8], [0, 8]]],
+      { length: 80, width: 60, height: 20 },
+    )
+    expect(result.dimensions).toEqual({ length: 80, width: 60, height: 20 })
+    const position = result.geometry.getAttribute('position')
+    const hasVertex = (x: number, y: number, z: number) =>
+      Array.from({ length: position.count }, (_, index) =>
+        [position.getX(index), position.getY(index), position.getZ(index)])
+        .some(([px, py, pz]) =>
+          Math.abs(px - x) < 1e-5 && Math.abs(py - y) < 1e-5 && Math.abs(pz - z) < 1e-5)
+    expect(hasVertex(-40, 30, 10)).toBe(true)
+    expect(hasVertex(40, -30, -10)).toBe(true)
+    expect(result.validation.signedVolume).toBeGreaterThan(0)
+    result.geometry.dispose()
+  })
+
+  it('classifies shuffled nested contours independent of winding direction', () => {
+    const outer = circle(50, 50, 45).reverse()
+    const hole = circle(50, 50, 28)
+    const island = circle(50, 50, 10).reverse()
+    const result = expectClosed([island, outer, hole])
+    expect(result.validation.connectedShells).toBe(2)
+    result.geometry.dispose()
+  })
+
+  it('preserves nested holes and islands when every contour is reversed', () => {
+    const result = expectClosed([
+      circle(50, 50, 45).reverse(),
+      circle(50, 50, 24).reverse(),
+      circle(50, 50, 9).reverse(),
+    ])
+    expect(result.validation.connectedShells).toBe(2)
+    result.geometry.dispose()
+  })
+
   it('validates and exports a high-resolution mesh near the reported triangle count', () => {
     const result = expectClosed([circle(50, 50, 40, 2361)])
     expect(result.triangleCount).toBeGreaterThan(9400)
@@ -138,6 +189,28 @@ describe('printable silhouette extrusion', () => {
     expect(() => generateModel([[
       [0, 0], [40, 40], [0, 40], [40, 0],
     ]], dimensions)).toThrow(/crosses itself/)
+  })
+
+  it('rejects malformed, non-finite, and degenerate contours with actionable errors', () => {
+    expect(() => generateModel([[
+      [0, 0], [Number.NaN, 10], [10, 10],
+    ]], dimensions)).toThrow(/point 2 in contour 1 must contain two finite coordinates/i)
+    expect(() => generateModel([[
+      [0, 0], [10, 0], [20, 0], [0, 0],
+    ]], dimensions)).toThrow(/contour 1 is degenerate/i)
+    expect(() => generateModel([null as unknown as Point[]], dimensions))
+      .toThrow(/contour 1 must be an array/i)
+  })
+
+  it('rejects touching and intersecting contours instead of assigning ambiguous parents', () => {
+    expect(() => generateModel([
+      [[0, 0], [20, 0], [20, 20], [0, 20]],
+      [[20, 5], [30, 5], [30, 15], [20, 15]],
+    ], dimensions)).toThrow(/contours 1 and 2 touch or intersect/i)
+    expect(() => generateModel([
+      [[0, 0], [30, 0], [30, 30], [0, 30]],
+      [[20, 10], [40, 10], [40, 20], [20, 20]],
+    ], dimensions)).toThrow(/contours 1 and 2 touch or intersect/i)
   })
 
   it('reports broken topology, duplicated faces, and invalid volume', () => {
