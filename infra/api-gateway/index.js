@@ -1,4 +1,5 @@
 import express from 'express'
+import cors from 'cors'
 import { S3Client, PutObjectCommand, GetObjectCommand } from '@aws-sdk/client-s3'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import crypto from 'crypto'
@@ -70,7 +71,7 @@ app.post('/jobs/request-upload', async (req, res) => {
     console.error('Upload URL error:', err)
     res.status(500).json({ error: 'Failed to generate upload URL' })
   }
-}
+})
 
 // GET: Check job status
 app.get('/jobs/:jobId/status', async (req, res) => {
