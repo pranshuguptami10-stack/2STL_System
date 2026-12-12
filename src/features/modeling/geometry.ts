@@ -9,6 +9,38 @@ export interface ModelDimensions {
   height: number
 }
 
+export type MeshIssueCode =
+  | 'boundary-edge'
+  | 'non-manifold-edge'
+  | 'duplicate-face'
+  | 'degenerate-triangle'
+  | 'inconsistent-winding'
+  | 'non-manifold-vertex'
+  | 'self-intersection'
+  | 'inward-shell'
+  | 'zero-volume-shell'
+  | 'invalid-coordinate'
+  | 'invalid-index'
+
+export interface MeshFaceIssue {
+  faceIndex: number
+  issues: MeshIssueCode[]
+}
+
+export interface MeshShellVolume {
+  shellIndex: number
+  faceCount: number
+  signedVolume: number
+  orientation: 'outward' | 'inward' | 'zero'
+}
+
+export interface MeshRepairSuggestion {
+  code: string
+  title: string
+  effect: string
+  limitations: string
+}
+
 export interface MeshValidation {
   valid: boolean
   errors: string[]
@@ -21,6 +53,15 @@ export interface MeshValidation {
   selfIntersections: number
   connectedShells: number
   signedVolume: number
+  /** Added diagnostics are optional so existing validation objects remain assignable. */
+  faceIssues?: MeshFaceIssue[]
+  shellVolumes?: MeshShellVolume[]
+  repairSuggestions?: MeshRepairSuggestion[]
+  invalidCoordinates?: number
+  invalidIndices?: number
+  sourceGeometry?: BufferGeometry
+  sourcePositionVersion?: number
+  sourceIndexVersion?: number | null
 }
 
 export interface GeneratedModel {
@@ -278,9 +319,76 @@ function ensureWinding(points: Point[], counterClockwise: boolean) {
   return isCounterClockwise === counterClockwise ? points : [...points].reverse()
 }
 
+function pointSegmentDistance(point: Point, start: Point, end: Point) {
+  const dx = end[0] - start[0]
+  const dy = end[1] - start[1]
+  const lengthSquared = dx * dx + dy * dy
+  const projection = lengthSquared === 0
+    ? 0
+    : Math.max(0, Math.min(1, ((point[0] - start[0]) * dx + (point[1] - start[1]) * dy) / lengthSquared))
+  return Math.hypot(point[0] - (start[0] + projection * dx), point[1] - (start[1] + projection * dy))
+}
+
+function segmentDistance(a: Point, b: Point, c: Point, d: Point) {
+  if (segmentsIntersect(a, b, c, d)) return 0
+  return Math.min(
+    pointSegmentDistance(a, c, d),
+    pointSegmentDistance(b, c, d),
+    pointSegmentDistance(c, a, b),
+    pointSegmentDistance(d, a, b),
+  )
+}
+
+function getProfileClearance(contours: Point[][]) {
+  const segments = contours.flatMap((points, contourIndex) => points.map((a, index) => {
+    const b = points[(index + 1) % points.length]
+    return {
+      contourIndex,
+      index,
+      count: points.length,
+      a,
+      b,
+      minX: Math.min(a[0], b[0]),
+      maxX: Math.max(a[0], b[0]),
+      minY: Math.min(a[1], b[1]),
+      maxY: Math.max(a[1], b[1]),
+      dx: b[0] - a[0],
+      dy: b[1] - a[1],
+    }
+  })).sort((a, b) => a.minX - b.minX || a.minY - b.minY)
+
+  let clearance = Infinity
+  for (let first = 0; first < segments.length; first++) {
+    const a = segments[first]
+    const aLength = Math.hypot(a.dx, a.dy)
+    if (aLength <= COORDINATE_EPSILON) continue
+    for (let second = first + 1; second < segments.length; second++) {
+      const b = segments[second]
+      if (b.minX - a.maxX >= clearance) break
+      if (a.contourIndex === b.contourIndex) {
+        const indexDistance = Math.abs(a.index - b.index)
+        if (Math.min(indexDistance, a.count - indexDistance) <= 1) continue
+      }
+      const bLength = Math.hypot(b.dx, b.dy)
+      if (bLength <= COORDINATE_EPSILON) continue
+      const directionDot = (a.dx * b.dx + a.dy * b.dy) / (aLength * bLength)
+      if (directionDot > -0.5) continue
+      const gapX = Math.max(0, a.minX - b.maxX, b.minX - a.maxX)
+      const gapY = Math.max(0, a.minY - b.maxY, b.minY - a.maxY)
+      if (Math.hypot(gapX, gapY) >= clearance) continue
+      clearance = Math.min(clearance, segmentDistance(a.a, a.b, b.a, b.b))
+    }
+  }
+  return clearance
+}
+
 function coordinateKey(point: Point, z: number) {
   const precision = 1 / COORDINATE_EPSILON
   return `${Math.round(point[0] * precision)},${Math.round(point[1] * precision)},${Math.round(z * precision)}`
+}
+
+function getAttributeVersion(attribute: { version?: number; data?: { version: number } } | null | undefined) {
+  return attribute?.version ?? attribute?.data?.version
 }
 
 function trianglesIntersect(first: Triangle, second: Triangle) {
@@ -331,9 +439,143 @@ function trianglesIntersect(first: Triangle, second: Triangle) {
   return true
 }
 
+function addFaceIssue(
+  issues: Map<number, Set<MeshIssueCode>>,
+  faceIndex: number,
+  code: MeshIssueCode,
+) {
+  const faceIssues = issues.get(faceIndex) ?? new Set<MeshIssueCode>()
+  faceIssues.add(code)
+  issues.set(faceIndex, faceIssues)
+}
+
+function getRepairSuggestions(
+  validation: Pick<MeshValidation, 'boundaryEdges' | 'nonManifoldEdges' | 'nonManifoldVertices' |
+    'duplicateFaces' | 'degenerateTriangles' | 'inconsistentEdges' | 'selfIntersections' |
+    'connectedShells' | 'shellVolumes'>,
+): MeshRepairSuggestion[] {
+  const suggestions: MeshRepairSuggestion[] = []
+  if (validation.duplicateFaces > 0) {
+    suggestions.push({
+      code: 'duplicate-faces',
+      title: 'Review and remove duplicate faces',
+      effect: 'Removing exact duplicate triangles from a repair copy can eliminate coincident surfaces.',
+      limitations: 'Coincident faces may be intentional; removing one can expose a hole. Revalidate the repaired copy before export.',
+    })
+  }
+  if (validation.degenerateTriangles > 0) {
+    suggestions.push({
+      code: 'degenerate-faces',
+      title: 'Remove zero-area faces in a repair copy',
+      effect: 'Removing collapsed or zero-area triangles can improve mesh processing and slicing.',
+      limitations: 'Removal can create boundary edges or holes. Inspection never removes these faces; revalidate after an explicit repair.',
+    })
+  }
+  if (validation.inconsistentEdges > 0 ||
+    validation.shellVolumes?.some((shell) => shell.orientation === 'inward')) {
+    suggestions.push({
+      code: 'face-winding',
+      title: 'Reorient connected faces',
+      effect: 'A consistent orientation makes face normals and enclosed-volume interpretation reliable.',
+      limitations: 'Automatic orientation is unreliable on open, non-manifold, intersecting, or non-orientable surfaces. Revalidate the repaired copy.',
+    })
+  }
+  if (validation.boundaryEdges > 0) {
+    suggestions.push({
+      code: 'boundary-edges',
+      title: 'Inspect and close open boundaries',
+      effect: 'Filling intended holes can make a surface watertight.',
+      limitations: 'Not every opening is accidental, and guessed caps can change shape or dimensions. Review the boundary before repairing.',
+    })
+  }
+  if (validation.nonManifoldEdges > 0 || validation.nonManifoldVertices > 0) {
+    suggestions.push({
+      code: 'non-manifold-topology',
+      title: 'Separate or rebuild non-manifold connections',
+      effect: 'Repairing the affected edge or vertex fans can restore a surface with unambiguous face adjacency.',
+      limitations: 'The correct split or weld depends on design intent; changing connectivity can open gaps or alter dimensions. Revalidate afterward.',
+    })
+  }
+  if (validation.selfIntersections > 0) {
+    suggestions.push({
+      code: 'self-intersections',
+      title: 'Resolve overlapping surface regions',
+      effect: 'Editing or Boolean-unioning intersecting surfaces in a repair copy can remove internal overlaps.',
+      limitations: 'Boolean operations may change details and bounds and can fail on open or non-manifold surfaces. Recheck dimensions and revalidate.',
+    })
+  }
+  if (validation.shellVolumes?.some((shell) => shell.orientation === 'zero')) {
+    suggestions.push({
+      code: 'zero-volume-shells',
+      title: 'Inspect zero-volume shells',
+      effect: 'Check whether faces are collapsed, coplanar, or arranged so their signed volumes cancel.',
+      limitations: 'There is no general automatic correction; rebuilding may be necessary. Confirm intended shape and revalidate.',
+    })
+  }
+  if (validation.connectedShells > 1) {
+    suggestions.push({
+      code: 'disconnected-shells',
+      title: 'Review the separate shells',
+      effect: 'Separate valid shells can remain independent or be positioned/combined intentionally.',
+      limitations: 'Disconnected shells are not automatically invalid and are supported by STL. Merging may alter topology or introduce intersections.',
+    })
+  }
+  return suggestions
+}
+
+export function createDiagnosticOverlayGeometry(
+  source: BufferGeometry,
+  faceIndices: readonly number[],
+): BufferGeometry | null {
+  const position = source.getAttribute('position')
+  if (!position || position.itemSize < 3) return null
+  const index = source.getIndex()
+  const faceCount = Math.floor((index?.count ?? position.count) / 3)
+  const positions: number[] = []
+  const uniqueFaces = new Set<number>()
+  for (const faceIndex of faceIndices) {
+    if (!Number.isInteger(faceIndex) || faceIndex < 0 || faceIndex >= faceCount ||
+      uniqueFaces.has(faceIndex)) continue
+    uniqueFaces.add(faceIndex)
+    const trianglePositions: number[] = []
+    let validFace = true
+    for (let corner = 0; corner < 3; corner++) {
+      const vertex = index ? index.getX(faceIndex * 3 + corner) : faceIndex * 3 + corner
+      if (!Number.isInteger(vertex) || vertex < 0 || vertex >= position.count) {
+        validFace = false
+        break
+      }
+      const x = position.getX(vertex)
+      const y = position.getY(vertex)
+      const z = position.getZ(vertex)
+      if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) {
+        validFace = false
+        break
+      }
+      trianglePositions.push(x, y, z)
+    }
+    if (validFace) positions.push(...trianglePositions)
+  }
+  if (!positions.length) return null
+  const overlay = new BufferGeometry()
+  try {
+    overlay.setAttribute('position', new Float32BufferAttribute(positions, 3))
+    overlay.computeVertexNormals()
+    return overlay
+  } catch (error) {
+    overlay.dispose()
+    throw error
+  }
+}
+
 export function validateMesh(geometry: BufferGeometry): MeshValidation {
   const position = geometry.getAttribute('position')
   const index = geometry.getIndex()
+  const source = {
+    sourceGeometry: geometry,
+    sourcePositionVersion: getAttributeVersion(position),
+    sourceIndexVersion: getAttributeVersion(index) ?? null,
+  }
   if (!position || position.itemSize < 3) {
     return {
       valid: false,
@@ -347,39 +589,39 @@ export function validateMesh(geometry: BufferGeometry): MeshValidation {
       selfIntersections: 0,
       connectedShells: 0,
       signedVolume: 0,
+      faceIssues: [],
+      shellVolumes: [],
+      repairSuggestions: [],
+      ...source,
     }
   }
   const vertexCount = index ? index.count : position.count
-  if (vertexCount % 3 !== 0) {
-    return {
-      valid: false,
-      errors: ['The mesh index/vertex count is not divisible into triangle faces.'],
-      boundaryEdges: 0,
-      nonManifoldEdges: 0,
-      duplicateFaces: 0,
-      degenerateTriangles: 0,
-      inconsistentEdges: 0,
-      nonManifoldVertices: 0,
-      selfIntersections: 0,
-      connectedShells: 0,
-      signedVolume: 0,
-    }
-  }
+  const faceCount = Math.floor(vertexCount / 3)
+  const trailingElements = vertexCount % 3
   const vertexId = new Array<number>(position.count)
   const canonicalVertices = new Map<string, number>()
   let nextId = 0
+  let invalidCoordinates = 0
   for (let vertex = 0; vertex < position.count; vertex++) {
+    const x = position.getX(vertex)
+    const y = position.getY(vertex)
+    const z = position.getZ(vertex)
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) {
+      vertexId[vertex] = -1
+      invalidCoordinates++
+      continue
+    }
     const key = coordinateKey(
-      [position.getX(vertex), position.getY(vertex)],
-      position.getZ(vertex),
+      [x, y],
+      z,
     )
     if (!canonicalVertices.has(key)) canonicalVertices.set(key, nextId++)
     vertexId[vertex] = canonicalVertices.get(key)!
   }
 
   const edgeUse = new Map<string, { count: number; direction: number; faces: number[]; vertices: [number, number] }>()
-  const faces = new Set<string>()
-  const componentParent = Array.from({ length: vertexCount / 3 }, (_, face) => face)
+  const faces = new Map<string, number>()
+  const componentParent = Array.from({ length: faceCount }, (_, face) => face)
   const findRoot = (face: number): number => {
     if (componentParent[face] !== face) componentParent[face] = findRoot(componentParent[face])
     return componentParent[face]
@@ -389,7 +631,6 @@ export function validateMesh(geometry: BufferGeometry): MeshValidation {
     const secondRoot = findRoot(second)
     if (firstRoot !== secondRoot) componentParent[secondRoot] = firstRoot
   }
-  const faceVolumes = new Array<number>(vertexCount / 3).fill(0)
   const vertexFaces = new Map<number, Set<number>>()
   const triangles: Array<{
     face: number
@@ -401,28 +642,54 @@ export function validateMesh(geometry: BufferGeometry): MeshValidation {
   let degenerateTriangles = 0
   let inconsistentEdges = 0
   let signedVolume = 0
-  const faceCount = vertexCount / 3
+  let invalidIndices = 0
+  let invalidFaces = 0
+  const faceIssueMap = new Map<number, Set<MeshIssueCode>>()
   for (let face = 0; face < faceCount; face++) {
-    const raw = [0, 1, 2].map((corner) => {
+    const raw: Array<{ source: number; id: number; point: [number, number, number] }> = []
+    let invalidIndex = false
+    for (let corner = 0; corner < 3; corner++) {
       const source = index ? index.getX(face * 3 + corner) : face * 3 + corner
-      return {
+      if (!Number.isInteger(source) || source < 0 || source >= position.count) {
+        invalidIndices++
+        addFaceIssue(faceIssueMap, face, 'invalid-index')
+        invalidIndex = true
+        continue
+      }
+      raw.push({
         source,
         id: vertexId[source],
         point: [
           position.getX(source),
           position.getY(source),
           position.getZ(source),
-        ] as [number, number, number],
-      }
-    })
-    const idsForFace = raw.map(({ id }) => id)
-    const faceKey = [...idsForFace].sort((a, b) => a - b).join(':')
-    if (new Set(idsForFace).size < 3) {
-      degenerateTriangles++
+        ],
+      })
+    }
+    if (invalidIndex || raw.length !== 3) {
+      invalidFaces++
       continue
     }
-    if (faces.has(faceKey)) duplicateFaces++
-    faces.add(faceKey)
+    if (raw.some(({ id }) => id < 0)) {
+      addFaceIssue(faceIssueMap, face, 'invalid-coordinate')
+      invalidFaces++
+      continue
+    }
+    const idsForFace = raw.map(({ id }) => id)
+    const faceKey = [...idsForFace].sort((a, b) => a - b).join(':')
+    const previousFace = faces.get(faceKey)
+    if (previousFace !== undefined) {
+      duplicateFaces++
+      addFaceIssue(faceIssueMap, previousFace, 'duplicate-face')
+      addFaceIssue(faceIssueMap, face, 'duplicate-face')
+    } else {
+      faces.set(faceKey, face)
+    }
+    if (new Set(idsForFace).size < 3) {
+      degenerateTriangles++
+      addFaceIssue(faceIssueMap, face, 'degenerate-triangle')
+      continue
+    }
 
     const [a, b, c] = raw.map(({ point }) => point)
     const ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]]
@@ -435,15 +702,9 @@ export function validateMesh(geometry: BufferGeometry): MeshValidation {
     const area2 = Math.hypot(normal[0], normal[1], normal[2])
     if (!Number.isFinite(area2) || area2 <= AREA_EPSILON) {
       degenerateTriangles++
+      addFaceIssue(faceIssueMap, face, 'degenerate-triangle')
       continue
     }
-    const faceVolume = (
-      a[0] * (b[1] * c[2] - b[2] * c[1]) +
-      a[1] * (b[2] * c[0] - b[0] * c[2]) +
-      a[2] * (b[0] * c[1] - b[1] * c[0])
-    ) / 6
-    faceVolumes[face] = faceVolume
-    signedVolume += faceVolume
     const triangle = new Triangle(
       new Vector3(...a),
       new Vector3(...b),
@@ -467,7 +728,7 @@ export function validateMesh(geometry: BufferGeometry): MeshValidation {
       const key = from < to ? `${from}:${to}` : `${to}:${from}`
       const direction = from < to ? 1 : -1
       const use = edgeUse.get(key) ?? { count: 0, direction: 0, faces: [], vertices: [from, to] as [number, number] }
-      if (use.count === 1) unionFaces(use.faces[0], face)
+      if (use.count >= 1) unionFaces(use.faces[0], face)
       use.count++
       use.direction += direction
       use.faces.push(face)
@@ -483,33 +744,84 @@ export function validateMesh(geometry: BufferGeometry): MeshValidation {
   let selfIntersections = 0
   const vertexFaceLinks = new Map<number, Map<number, Set<number>>>()
   for (const use of edgeUse.values()) {
-    if (use.count !== 2) continue
-    const [firstFace, secondFace] = use.faces
-    for (const vertex of use.vertices) {
-      const faceLinks = vertexFaceLinks.get(vertex) ?? new Map<number, Set<number>>()
-      for (const [face, neighbor] of [[firstFace, secondFace], [secondFace, firstFace]]) {
-        const neighbors = faceLinks.get(face) ?? new Set<number>()
-        neighbors.add(neighbor)
-        faceLinks.set(face, neighbors)
+    if (use.count === 1) {
+      boundaryEdges++
+      addFaceIssue(faceIssueMap, use.faces[0], 'boundary-edge')
+    } else if (use.count > 2) {
+      nonManifoldEdges++
+      use.faces.forEach((face) => addFaceIssue(faceIssueMap, face, 'non-manifold-edge'))
+    }
+    if (use.count === 2) {
+      const [firstFace, secondFace] = use.faces
+      if (use.direction !== 0) {
+        inconsistentEdges++
+        addFaceIssue(faceIssueMap, firstFace, 'inconsistent-winding')
+        addFaceIssue(faceIssueMap, secondFace, 'inconsistent-winding')
       }
-      vertexFaceLinks.set(vertex, faceLinks)
+      for (const vertex of use.vertices) {
+        const faceLinks = vertexFaceLinks.get(vertex) ?? new Map<number, Set<number>>()
+        for (const [face, neighbor] of [[firstFace, secondFace], [secondFace, firstFace]]) {
+          const neighbors = faceLinks.get(face) ?? new Set<number>()
+          neighbors.add(neighbor)
+          faceLinks.set(face, neighbors)
+        }
+        vertexFaceLinks.set(vertex, faceLinks)
+      }
     }
   }
-  const componentVolumes = new Map<number, number>()
-  for (let face = 0; face < faceVolumes.length; face++) {
-    const root = findRoot(face)
-    componentVolumes.set(root, (componentVolumes.get(root) ?? 0) + faceVolumes[face])
+
+  const groupedFaces = new Map<number, typeof triangles>()
+  for (const record of triangles) {
+    const root = findRoot(record.face)
+    const shell = groupedFaces.get(root) ?? []
+    shell.push(record)
+    groupedFaces.set(root, shell)
   }
-  for (const volume of componentVolumes.values()) {
-    if (volume < -AREA_EPSILON) inwardComponents++
-    else if (volume <= AREA_EPSILON) zeroVolumeComponents++
+  const shellVolumes: MeshShellVolume[] = []
+  for (const shell of [...groupedFaces.values()].sort((first, second) => first[0].face - second[0].face)) {
+    const shellBounds = new Box3()
+    shell.forEach(({ triangle }) => shellBounds.expandByPoint(triangle.a).expandByPoint(triangle.b).expandByPoint(triangle.c))
+    const origin = shellBounds.getCenter(new Vector3())
+    let volume = 0
+    for (const { triangle } of shell) {
+      const a = triangle.a.clone().sub(origin)
+      const b = triangle.b.clone().sub(origin)
+      const c = triangle.c.clone().sub(origin)
+      volume += a.dot(new Vector3().crossVectors(b, c)) / 6
+    }
+    const size = shellBounds.getSize(new Vector3())
+    const volumeTolerance = Math.max(
+      1e-12,
+      Math.max(size.x, size.y, size.z) ** 3 * Number.EPSILON * 32,
+    )
+    const orientation = volume > volumeTolerance
+      ? 'outward'
+      : volume < -volumeTolerance
+        ? 'inward'
+        : 'zero'
+    const shellIndex = shellVolumes.length
+    shellVolumes.push({
+      shellIndex,
+      faceCount: shell.length,
+      signedVolume: volume,
+      orientation,
+    })
+    signedVolume += volume
+    if (orientation === 'inward') {
+      inwardComponents++
+      shell.forEach(({ face }) => addFaceIssue(faceIssueMap, face, 'inward-shell'))
+    } else if (orientation === 'zero') {
+      zeroVolumeComponents++
+      shell.forEach(({ face }) => addFaceIssue(faceIssueMap, face, 'zero-volume-shell'))
+    }
   }
   for (const [vertex, incidentFaces] of vertexFaces) {
     const links = vertexFaceLinks.get(vertex) ?? new Map<number, Set<number>>()
-    if ([...incidentFaces].some((face) => (links.get(face)?.size ?? 0) !== 2)) {
-      nonManifoldVertices++
-      continue
-    }
+    const degrees = [...incidentFaces].map((face) => links.get(face)?.size ?? 0)
+    const endpointCount = degrees.filter((degree) => degree === 1).length
+    const degreePatternIsManifold = incidentFaces.size === 1 && degrees[0] === 0 ||
+      degrees.every((degree) => degree === 2) ||
+      endpointCount === 2 && degrees.every((degree) => degree === 1 || degree === 2)
     const visited = new Set<number>()
     const pending = [[...incidentFaces][0]]
     while (pending.length) {
@@ -518,7 +830,10 @@ export function validateMesh(geometry: BufferGeometry): MeshValidation {
       visited.add(face)
       pending.push(...(links.get(face) ?? []))
     }
-    if (visited.size !== incidentFaces.size) nonManifoldVertices++
+    if (!degreePatternIsManifold || visited.size !== incidentFaces.size) {
+      nonManifoldVertices++
+      incidentFaces.forEach((face) => addFaceIssue(faceIssueMap, face, 'non-manifold-vertex'))
+    }
   }
 
   triangles.sort((a, b) => a.bounds.min.x - b.bounds.min.x || a.bounds.min.y - b.bounds.min.y)
@@ -532,16 +847,21 @@ export function validateMesh(geometry: BufferGeometry): MeshValidation {
     for (const candidate of activeTriangles) {
       if (!candidate.bounds.intersectsBox(current.bounds)) continue
       if (candidate.ids.some((id) => current.ids.includes(id))) continue
-      if (trianglesIntersect(candidate.triangle, current.triangle)) selfIntersections++
+      if (trianglesIntersect(candidate.triangle, current.triangle)) {
+        selfIntersections++
+        addFaceIssue(faceIssueMap, candidate.face, 'self-intersection')
+        addFaceIssue(faceIssueMap, current.face, 'self-intersection')
+      }
     }
     activeTriangles.push(current)
   }
-  for (const use of edgeUse.values()) {
-    if (use.count === 1) boundaryEdges++
-    else if (use.count !== 2) nonManifoldEdges++
-    if (use.count === 2 && use.direction !== 0) inconsistentEdges++
-  }
   const errors: string[] = []
+  if (trailingElements) {
+    errors.push(`${trailingElements} trailing index/vertex value${trailingElements === 1 ? '' : 's'} do not form a complete triangle.`)
+  }
+  if (invalidIndices) errors.push(`${invalidIndices} triangle index${invalidIndices === 1 ? '' : 'es'} reference an invalid vertex.`)
+  if (invalidCoordinates) errors.push(`${invalidCoordinates} vertex${invalidCoordinates === 1 ? '' : 'es'} contain non-finite coordinates.`)
+  if (invalidFaces) errors.push(`${invalidFaces} face${invalidFaces === 1 ? '' : 's'} could not be inspected because of invalid indices or coordinates.`)
   if (boundaryEdges) errors.push(`${boundaryEdges} boundary edge${boundaryEdges === 1 ? '' : 's'} have only one adjacent triangle.`)
   if (nonManifoldEdges) errors.push(`${nonManifoldEdges} non-manifold edge${nonManifoldEdges === 1 ? '' : 's'} have more than two adjacent triangles.`)
   if (duplicateFaces) errors.push(`${duplicateFaces} duplicate triangle face${duplicateFaces === 1 ? '' : 's'} were found.`)
@@ -551,10 +871,10 @@ export function validateMesh(geometry: BufferGeometry): MeshValidation {
   if (selfIntersections) errors.push(`${selfIntersections} intersecting triangle pair${selfIntersections === 1 ? '' : 's'} were found.`)
   if (inwardComponents) errors.push(`${inwardComponents} disconnected shell${inwardComponents === 1 ? ' is' : 's are'} wound inward.`)
   if (zeroVolumeComponents) errors.push(`${zeroVolumeComponents} connected shell${zeroVolumeComponents === 1 ? ' has' : 's have'} zero enclosed volume.`)
-  if (!Number.isFinite(signedVolume) || signedVolume <= AREA_EPSILON) {
+  if (!Number.isFinite(signedVolume) || signedVolume <= 0) {
     errors.push(`The mesh has non-positive or zero signed volume (${Number.isFinite(signedVolume) ? signedVolume.toPrecision(5) : 'invalid'} mm³).`)
   }
-  return {
+  const validation: MeshValidation = {
     valid: errors.length === 0,
     errors,
     boundaryEdges,
@@ -564,9 +884,20 @@ export function validateMesh(geometry: BufferGeometry): MeshValidation {
     inconsistentEdges,
     nonManifoldVertices,
     selfIntersections,
-    connectedShells: componentVolumes.size,
+    connectedShells: shellVolumes.length,
     signedVolume,
+    faceIssues: [...faceIssueMap]
+      .sort(([first], [second]) => first - second)
+      .map(([faceIndex, issues]) => ({ faceIndex, issues: [...issues] })),
+    shellVolumes,
+    invalidCoordinates,
+    invalidIndices,
+    sourceGeometry: geometry,
+    sourcePositionVersion: getAttributeVersion(position),
+    sourceIndexVersion: getAttributeVersion(index) ?? null,
   }
+  validation.repairSuggestions = getRepairSuggestions(validation)
+  return validation
 }
 
 function generateModelInternal(
@@ -890,7 +1221,8 @@ export function generateProfileModel(
       )
     }
     if (!Number.isFinite(profile.rounding) || profile.rounding < 0 ||
-      !Number.isFinite(profile.taper) || Math.abs(profile.taper) > 0.3) {
+      !Number.isFinite(profile.taper) || Math.abs(profile.taper) > 0.3 ||
+      1 - Math.abs(profile.taper) <= 0) {
       throw new PipelineError(
         'dimension-validation',
         'INVALID_PROFILE_SETTINGS',
@@ -907,17 +1239,21 @@ export function generateProfileModel(
       (x - bounds.minX) * dimensions.length / sourceWidth - dimensions.length / 2,
       (bounds.maxY - y) * dimensions.width / sourceHeight - dimensions.width / 2,
     ]
+    const profileContours = classified.map((contour) =>
+      ensureWinding(contour.points.map(pointToModel), contour.depth % 2 === 0))
     const shapes: Shape[] = []
     for (let index = 0; index < classified.length; index++) {
       const contour = classified[index]
       if (contour.depth % 2 !== 0) continue
-      const outer = ensureWinding(contour.points.map(pointToModel), true)
+      const outer = profileContours[index]
       const shape = new Shape()
       shape.moveTo(outer[0][0], outer[0][1])
       outer.slice(1).forEach(([x, y]) => shape.lineTo(x, y))
       shape.closePath()
-      for (const hole of classified.filter((item) => item.parent === index && item.depth % 2 === 1)) {
-        const points = ensureWinding(hole.points.map(pointToModel), false)
+      for (let holeIndex = 0; holeIndex < classified.length; holeIndex++) {
+        const hole = classified[holeIndex]
+        if (hole.parent !== index || hole.depth % 2 !== 1) continue
+        const points = profileContours[holeIndex]
         const path = new Path()
         path.moveTo(points[0][0], points[0][1])
         points.slice(1).forEach(([x, y]) => path.lineTo(x, y))
@@ -927,19 +1263,32 @@ export function generateProfileModel(
       shapes.push(shape)
     }
 
-    const requestedRounding = Math.min(profile.rounding, dimensions.height / 4, dimensions.length / 8, dimensions.width / 8)
+    const clearanceLimit = getProfileClearance(profileContours) / 2
+    const requestedRounding = Math.min(
+      profile.rounding,
+      dimensions.height / 4,
+      dimensions.length / 8,
+      dimensions.width / 8,
+      clearanceLimit,
+    )
     const buildCandidate = (rounding: number) => {
-      const extrusionDepth = Math.max(0.01, dimensions.height - rounding * 2)
-      const extrusions = shapes.map((shape) => new ExtrudeGeometry(shape, {
-        depth: extrusionDepth,
-        bevelEnabled: rounding > 0,
-        bevelSegments: rounding > 0 ? 3 : 0,
-        bevelSize: rounding,
-        bevelThickness: rounding,
-        curveSegments: 8,
-      }))
+      const extrusionDepth = dimensions.height - rounding * 2
+      if (!Number.isFinite(extrusionDepth) || extrusionDepth <= 0) {
+        throw new Error('The requested rounding leaves no positive extrusion depth.')
+      }
+      const extrusions: ExtrudeGeometry[] = []
       let geometry: BufferGeometry | null = null
       try {
+        for (const shape of shapes) {
+          extrusions.push(new ExtrudeGeometry(shape, {
+            depth: extrusionDepth,
+            bevelEnabled: rounding > 0,
+            bevelSegments: rounding > 0 ? 3 : 0,
+            bevelSize: rounding,
+            bevelThickness: rounding,
+            curveSegments: 8,
+          }))
+        }
         const positions: number[] = []
         let minZ = Infinity
         let maxZ = -Infinity
@@ -977,12 +1326,13 @@ export function generateProfileModel(
         if (size.x <= 0 || size.y <= 0 || size.z <= 0) {
           throw new Error('The multi-view profile collapsed during scaling.')
         }
+        const center = geometry.boundingBox.getCenter(new Vector3())
         const position = geometry.getAttribute('position')
         for (let vertex = 0; vertex < position.count; vertex++) {
           position.setXYZ(
             vertex,
-            position.getX(vertex) * dimensions.length / size.x,
-            position.getY(vertex) * dimensions.width / size.y,
+            (position.getX(vertex) - center.x) * dimensions.length / size.x,
+            (position.getY(vertex) - center.y) * dimensions.width / size.y,
             position.getZ(vertex),
           )
         }
@@ -1000,9 +1350,7 @@ export function generateProfileModel(
     let effectiveRounding = requestedRounding
     let candidate = buildCandidate(effectiveRounding)
     while (!candidate.validation.valid && effectiveRounding > 0) {
-      const selfIntersections = candidate.validation.selfIntersections
       candidate.geometry.dispose()
-      if (selfIntersections === 0) break
       effectiveRounding = effectiveRounding <= 0.02 ? 0 : effectiveRounding / 2
       candidate = buildCandidate(effectiveRounding)
     }
@@ -1017,7 +1365,10 @@ export function generateProfileModel(
     }
     const warnings: string[] = []
     if (effectiveRounding < profile.rounding) {
-      warnings.push(`Edge rounding was reduced to ${effectiveRounding.toFixed(2)} mm to keep closely spaced outline details from intersecting. The resulting mesh passed full printability validation.`)
+      const reportedRounding = effectiveRounding < 0.01
+        ? effectiveRounding.toPrecision(2)
+        : effectiveRounding.toFixed(2)
+      warnings.push(`Edge rounding was reduced to ${reportedRounding} mm to preserve narrow contour clearances and avoid invalid bevel topology. The resulting mesh passed full printability validation.`)
     }
     if (candidate.validation.connectedShells > 1) {
       warnings.push(`The outline produced ${candidate.validation.connectedShells} disconnected solid components. STL keeps them separate; use local AI on a cropped view or clean the outline to create one continuous body.`)

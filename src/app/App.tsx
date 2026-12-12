@@ -13,6 +13,20 @@ import { STLExporter } from 'three/examples/jsm/exporters/STLExporter.js'
 import ModelViewer from '../components/ModelViewer'
 import ErrorDialog from '../components/ErrorDialog'
 import { generateModel, generateProfileModel, type GeneratedModel } from '../features/modeling/geometry'
+import {
+  dimensionsFromMillimeters,
+  dimensionsToMillimeters,
+  scaleDimensions,
+  unitToMillimeters,
+  updateDimensionWithAspectRatio,
+} from '../features/modeling/buildSettings'
+import {
+  createDefaultViewCalibration,
+  getViewAlignmentStatus,
+  getViewAxes,
+  mapViewFrameBounds,
+} from '../features/modeling/viewAlignment'
+import type { ViewCalibration } from '../features/modeling/viewAlignment'
 import { getContourBounds, processImage, processSegmentationMask, readCroppedImageData } from '../features/image-processing/imageProcessing'
 import { AiSegmentationError, segmentForeground } from '../features/image-processing/aiSegmentation'
 import type { AiSegmentationProgress, ForegroundMask } from '../features/image-processing/aiSegmentation'
@@ -24,7 +38,15 @@ import type { BuilderMode, CropRegion, Dimensions, ImageSettings, ProcessedImage
 type Page = 'home' | 'workspace' | 'projects'
 type CameraView = 'iso' | 'front' | 'back' | 'top' | 'side'
 type ViewRole = 'front' | 'right' | 'back' | 'left' | 'top'
-type ViewReference = { imageUrl: string; name: string; cropRegion?: CropRegion }
+type ViewReference = {
+  imageUrl: string
+  name: string
+  cropRegion?: CropRegion
+  imageWidth: number | null
+  imageHeight: number | null
+  imageError?: boolean
+  calibration: ViewCalibration
+}
 type ViewReferences = Record<ViewRole, ViewReference | null>
 type ReportPipelineFailure = (
   stage: PipelineStage,
@@ -221,23 +243,55 @@ function DimensionInput({ label, value, onChange, unit }: { label: string; value
 }
 
 function MultiViewReferences({
-  references, imageUrl, onUpload, onUse, onCaptureCrop,
+  references, imageUrl, activeOutlineRole, onUpload, onUse, onCaptureCrop,
+  onCalibrationChange, onImageDimensions, onImageError,
 }: {
   references: ViewReferences
   imageUrl: string | null
+  activeOutlineRole: ViewRole | null
   onUpload: (role: ViewRole, file: File) => void
-  onUse: (reference: ViewReference) => void
+  onUse: (role: ViewRole, reference: ViewReference) => void
   onCaptureCrop: (role: ViewRole) => void
+  onCalibrationChange: (role: ViewRole, calibration: ViewCalibration) => void
+  onImageDimensions: (role: ViewRole, imageUrl: string, width: number, height: number) => void
+  onImageError: (role: ViewRole, imageUrl: string) => void
 }) {
   const [role, setRole] = useState<ViewRole>('front')
   const inputRefs = useRef<Partial<Record<ViewRole, HTMLInputElement | null>>>({})
+  const alignmentViews = viewRoles.flatMap(({ key }) => {
+    const reference = references[key]
+    return reference ? [{
+      role: key,
+      imageWidth: reference.imageWidth,
+      imageHeight: reference.imageHeight,
+      imageValid: !reference.imageError,
+      calibration: reference.calibration,
+    }] : []
+  })
+  const alignmentStatus = getViewAlignmentStatus(alignmentViews)
   return (
     <div className="panel-section multiview-references">
       <SectionTitle icon={Layers3} title="View references" aside={<span className="small-muted">Local only</span>} />
-      <p className="multiview-note">Add separate orthographic views, or upload one collage above and crop each view in turn. Use a view as the outline source to prepare its silhouette.</p>
+      <p className="multiview-note">Calibrate separate orthographic views in millimeters per pixel and mark the same model origin in each image. The role determines the canonical axis directions.</p>
       <div className="view-reference-grid">
         {viewRoles.map(({ key, label }) => {
           const reference = references[key]
+          const axes = reference ? getViewAxes(key, reference.calibration.mirrored) : getViewAxes(key)
+          const canMapFrame = Boolean(reference && !reference.imageError &&
+            Number.isFinite(reference.imageWidth) && (reference.imageWidth ?? 0) > 0 &&
+            Number.isFinite(reference.imageHeight) && (reference.imageHeight ?? 0) > 0 &&
+            Number.isFinite(reference.calibration.millimetersPerPixel) &&
+            (reference.calibration.millimetersPerPixel ?? 0) > 0 &&
+            Number.isFinite(reference.calibration.originX) && reference.calibration.originX >= 0 && reference.calibration.originX <= 1 &&
+            Number.isFinite(reference.calibration.originY) && reference.calibration.originY >= 0 && reference.calibration.originY <= 1)
+          const mappedFrame = canMapFrame && reference
+            ? mapViewFrameBounds({
+              role: key,
+              imageWidth: reference.imageWidth,
+              imageHeight: reference.imageHeight,
+              calibration: reference.calibration,
+            })
+            : null
           return (
             <div className="view-reference" key={key}>
               <input
@@ -251,13 +305,78 @@ function MultiViewReferences({
                   event.target.value = ''
                 }}
               />
-              {reference ? <img src={reference.imageUrl} alt={`${label} view reference`} /> : <span className="view-reference-empty"><ImageIcon size={14} /></span>}
+              {reference
+                ? <img
+                    src={reference.imageUrl}
+                    alt={`${label} view reference`}
+                    onLoad={(event) => onImageDimensions(key, reference.imageUrl, event.currentTarget.naturalWidth, event.currentTarget.naturalHeight)}
+                    onError={() => onImageError(key, reference.imageUrl)}
+                  />
+                : <span className="view-reference-empty"><ImageIcon size={14} /></span>}
               <div><b>{label}</b><button type="button" onClick={() => inputRefs.current[key]?.click()}>{reference ? 'Replace' : 'Add view'}</button></div>
-              {reference && <button className="view-reference-use" type="button" onClick={() => onUse(reference)}>Use for outline</button>}
+              {reference && <>
+                <small className="view-reference-axes">
+                  +image-right = {axes.horizontalDirection > 0 ? '+' : '-'}{axes.horizontal}; +image-up = +{axes.vertical}
+                </small>
+                <div className="view-calibration-fields">
+                  <label><span>Scale (mm/px)</span><input
+                    type="number" min="0.0001" step="any"
+                    value={Number.isFinite(reference.calibration.millimetersPerPixel)
+                      ? reference.calibration.millimetersPerPixel!
+                      : ''}
+                    onChange={(event) => onCalibrationChange(key, {
+                      ...reference.calibration,
+                      millimetersPerPixel: event.target.value === '' ? null : Number(event.target.value),
+                    })}
+                    aria-label={`${label} scale in millimeters per pixel`}
+                  /></label>
+                  <label><span>Origin X (%)</span><input
+                    type="number" min="0" max="100" step="1"
+                    value={Number.isFinite(reference.calibration.originX) ? reference.calibration.originX * 100 : ''}
+                    onChange={(event) => onCalibrationChange(key, {
+                      ...reference.calibration,
+                      originX: Number(event.target.value) / 100,
+                    })}
+                    aria-label={`${label} model origin horizontal image percentage`}
+                  /></label>
+                  <label><span>Origin Y (%)</span><input
+                    type="number" min="0" max="100" step="1"
+                    value={Number.isFinite(reference.calibration.originY) ? reference.calibration.originY * 100 : ''}
+                    onChange={(event) => onCalibrationChange(key, {
+                      ...reference.calibration,
+                      originY: Number(event.target.value) / 100,
+                    })}
+                    aria-label={`${label} model origin vertical image percentage`}
+                  /></label>
+                  <label className="view-mirror-toggle"><input
+                    type="checkbox"
+                    checked={reference.calibration.mirrored}
+                    onChange={(event) => onCalibrationChange(key, {
+                      ...reference.calibration,
+                      mirrored: event.target.checked,
+                    })}
+                  /> Mirror horizontal axis</label>
+                </div>
+                {mappedFrame &&
+                  <small className="view-reference-extent">
+                    Mapped {mappedFrame.horizontalAxis} {mappedFrame.horizontalMin.toFixed(1)} to {mappedFrame.horizontalMax.toFixed(1)} · {mappedFrame.verticalAxis} {mappedFrame.verticalMin.toFixed(1)} to {mappedFrame.verticalMax.toFixed(1)} mm
+                  </small>}
+                {reference.imageError && <small className="view-reference-error">Image could not be decoded; replace this view.</small>}
+                <button
+                  className="view-reference-use"
+                  type="button"
+                  onClick={() => onUse(key, reference)}
+                  disabled={reference.imageError}
+                >{activeOutlineRole === key ? 'Active outline source' : 'Use for outline'}</button>
+              </>}
             </div>
           )
         })}
       </div>
+      <p className={`view-alignment-status alignment-${alignmentStatus.state}`} role="status">{alignmentStatus.message}</p>
+      {activeOutlineRole && <p className="multiview-note">
+        {viewRoles.find(({ key }) => key === activeOutlineRole)?.label} is the active outline source. Its calibration is reference metadata only; model dimensions remain the values set below.
+      </p>}
       <label className="select-control view-role-select">
         <span>Collage crop role</span>
         <span className="select-wrap"><select value={role} onChange={(event) => setRole(event.target.value as ViewRole)}>{viewRoles.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}</select><ChevronDown size={13} /></span>
@@ -266,7 +385,7 @@ function MultiViewReferences({
         <Crop size={13} /> Save current crop as {role}
       </button>
       {references[role]?.cropRegion && <small className="view-crop-saved">Saved crop for {role}; choose “Use for outline” to process it.</small>}
-      <p className="multiview-limit">Approximate profile mode uses the selected silhouette as its footprint and applies a rounded/tapered extrusion. Extra views are references, not an automatic hidden-depth reconstruction. Color texture is viewer-only and is not included in STL.</p>
+      <p className="multiview-limit">Views are calibrated into a shared orthographic coordinate frame for comparison only. Incompatible scales are reported; references are never combined or used to infer hidden depth. The selected silhouette alone becomes the footprint for the profile extrusion.</p>
     </div>
   )
 }
@@ -402,7 +521,8 @@ function UploadPanel({ imageUrl, fileName, cropRegion, onCropChange, onFile, onR
 function Workspace({
   imageUrl, fileName, processed, busy, processError, settings, setSettings, onFile, onRemove,
   aiBusy, aiProgress, aiSeedActive, aiError, onRunAi, onUseThreshold,
-  references, onReferenceUpload, onUseReference, onCaptureCrop,
+  references, activeOutlineRole, onReferenceUpload, onUseReference, onCaptureCrop,
+  onReferenceCalibrationChange, onReferenceImageDimensions, onReferenceImageError,
   outlineApproved, setOutlineApproved, builderMode, setBuilderMode, profile, setProfile,
   dimensions, setDimensions, units, setUnits, scale, setScale, maintainAspect, setMaintainAspect,
   model, setModel,   onSave, projectName, setProjectName, saveMessage, saveError,
@@ -410,9 +530,13 @@ function Workspace({
 }: {
   imageUrl: string | null; fileName: string; processed: ProcessedImage | null; busy: boolean; processError: string | null
   references: ViewReferences
+  activeOutlineRole: ViewRole | null
   onReferenceUpload: (role: ViewRole, file: File) => void
-  onUseReference: (reference: ViewReference) => void
+  onUseReference: (role: ViewRole, reference: ViewReference) => void
   onCaptureCrop: (role: ViewRole) => void
+  onReferenceCalibrationChange: (role: ViewRole, calibration: ViewCalibration) => void
+  onReferenceImageDimensions: (role: ViewRole, imageUrl: string, width: number, height: number) => void
+  onReferenceImageError: (role: ViewRole, imageUrl: string) => void
   aiBusy: boolean; aiProgress: AiSegmentationProgress | null; aiSeedActive: boolean
   aiError: string | null; onRunAi: () => void; onUseThreshold: () => void
   settings: ImageSettings; setSettings: (settings: ImageSettings) => void
@@ -432,37 +556,32 @@ function Workspace({
   const [cameraResetId, setCameraResetId] = useState(0)
   const [showTexture, setShowTexture] = useState(true)
   const [meshError, setMeshError] = useState('')
-  const toMm = units === 'cm' ? 10 : 1
-  const actual = useMemo(() => ({
-    length: dimensions.length * toMm * scale / 100,
-    width: dimensions.width * toMm * scale / 100,
-    height: dimensions.height * toMm * scale / 100,
-  }), [dimensions, toMm, scale])
+  const inputDimensions = useMemo(() => dimensionsFromMillimeters(dimensions, units), [dimensions, units])
+  const actual = useMemo(() => scaleDimensions(dimensions, scale), [dimensions, scale])
   const setDimension = (key: keyof Dimensions, value: number) => {
     setMeshError('')
     if (!Number.isFinite(value) || value <= 0) {
-      setDimensions({ ...dimensions, [key]: value })
+      setDimensions({ ...dimensions, [key]: value * unitToMillimeters(units) })
       setModel(null)
       return
     }
-    const updated = { ...dimensions, [key]: value }
+    const valueMm = value * unitToMillimeters(units)
+    let updated = { ...dimensions, [key]: valueMm }
     if (maintainAspect && processed && (key === 'length' || key === 'width')) {
       const bounds = getContourBounds(processed.contours)
-      const ratio = (bounds.maxX - bounds.minX) / (bounds.maxY - bounds.minY)
-      if (key === 'length') updated.width = value / ratio
-      else updated.length = value * ratio
+      updated = updateDimensionWithAspectRatio(
+        dimensions,
+        key,
+        valueMm,
+        bounds.maxX - bounds.minX,
+        bounds.maxY - bounds.minY,
+      )
     }
     setDimensions(updated)
     setModel(null)
   }
   const changeUnits = (unit: 'mm' | 'cm') => {
     if (unit === units) return
-    const conversion = unit === 'cm' ? 0.1 : 10
-    setDimensions({
-      length: dimensions.length * conversion,
-      width: dimensions.width * conversion,
-      height: dimensions.height * conversion,
-    })
     setUnits(unit)
     setModel(null)
     setMeshError('')
@@ -470,7 +589,13 @@ function Workspace({
   const toggleAspectRatio = () => {
     if (!maintainAspect && processed) {
       const bounds = getContourBounds(processed.contours)
-      setDimensions({ ...dimensions, width: dimensions.length * (bounds.maxY - bounds.minY) / (bounds.maxX - bounds.minX) })
+      setDimensions(updateDimensionWithAspectRatio(
+        dimensions,
+        'width',
+        dimensions.length * (bounds.maxY - bounds.minY) / (bounds.maxX - bounds.minX),
+        bounds.maxX - bounds.minX,
+        bounds.maxY - bounds.minY,
+      ))
       setModel(null)
     }
     setMaintainAspect(!maintainAspect)
@@ -496,7 +621,7 @@ function Workspace({
       setMeshError(failure.userMessage)
       return
     }
-    if (Object.values(dimensions).some((value) => !Number.isFinite(value) || value < 0.1 || value > 2000)) {
+    if (Object.values(inputDimensions).some((value) => !Number.isFinite(value) || value < 0.1 || value > 2000)) {
       const failure = onPipelineError(
         'dimension-validation',
         new Error(`Received dimensions outside the allowed 0.1–2,000 ${units} range.`),
@@ -613,8 +738,17 @@ function Workspace({
           <UploadPanel imageUrl={imageUrl} fileName={fileName} cropRegion={settings.cropRegion}
             onCropChange={(cropRegion) => updateSettings({ cropRegion })} onFile={onFile} onRemove={onRemove} error={processError} />
           {builderMode === 'multi-view' && (
-            <MultiViewReferences references={references} imageUrl={imageUrl}
-              onUpload={onReferenceUpload} onUse={onUseReference} onCaptureCrop={onCaptureCrop} />
+            <MultiViewReferences
+              references={references}
+              imageUrl={imageUrl}
+              activeOutlineRole={activeOutlineRole}
+              onUpload={onReferenceUpload}
+              onUse={onUseReference}
+              onCaptureCrop={onCaptureCrop}
+              onCalibrationChange={onReferenceCalibrationChange}
+              onImageDimensions={onReferenceImageDimensions}
+              onImageError={onReferenceImageError}
+            />
           )}
           {imageUrl && (
             <div className="panel-section ai-segmentation">
@@ -679,6 +813,7 @@ function Workspace({
               resetId={cameraResetId}
               triangleCount={model?.triangleCount}
               watertight={Boolean(model && model.validation.boundaryEdges === 0 && model.validation.nonManifoldEdges === 0 && model.validation.nonManifoldVertices === 0 && model.validation.inconsistentEdges === 0)}
+              validation={model?.validation}
               textureUrl={showTexture ? processed?.texturePreviewUrl : undefined}
               maskUrl={showTexture ? processed?.maskPreviewUrl : undefined}
               textureSize={model?.dimensions}
@@ -708,9 +843,9 @@ function Workspace({
             <SectionTitle icon={Axis3D} title="Model dimensions" aside={<span className="exact-badge"><Check size={11} /> Exact</span>} />
             <div className="unit-toggle"><span>Units</span><div><button className={units === 'mm' ? 'unit-selected' : ''} onClick={() => changeUnits('mm')}>mm</button><button className={units === 'cm' ? 'unit-selected' : ''} onClick={() => changeUnits('cm')}>cm</button></div></div>
             <div className="dimension-grid">
-              <DimensionInput label="Length (X)" value={dimensions.length} unit={units} onChange={(value) => setDimension('length', value)} />
-              <DimensionInput label="Width (Y)" value={dimensions.width} unit={units} onChange={(value) => setDimension('width', value)} />
-              <DimensionInput label="Thickness (Z)" value={dimensions.height} unit={units} onChange={(value) => setDimension('height', value)} />
+              <DimensionInput label="Length (X)" value={inputDimensions.length} unit={units} onChange={(value) => setDimension('length', value)} />
+              <DimensionInput label="Width (Y)" value={inputDimensions.width} unit={units} onChange={(value) => setDimension('width', value)} />
+              <DimensionInput label="Thickness (Z)" value={inputDimensions.height} unit={units} onChange={(value) => setDimension('height', value)} />
               <label className="ratio-toggle"><span>Maintain aspect ratio</span><button className={`switch ${maintainAspect ? 'switch-on' : ''}`} aria-label="Toggle aspect ratio" aria-pressed={maintainAspect} onClick={toggleAspectRatio}><i /></button></label>
             </div>
             <RangeControl label="Overall scale" value={scale} min={10} max={300} suffix="%" onChange={(value) => { setScale(value); setModel(null) }} />
@@ -724,7 +859,20 @@ function Workspace({
                 <div className="export-mesh-stats"><span>Bounding box<strong>{model.dimensions.length.toFixed(2)} × {model.dimensions.width.toFixed(2)} × {model.dimensions.height.toFixed(2)} mm</strong></span><span>Triangles<strong>{model.triangleCount.toLocaleString()}</strong></span><span>Signed volume<strong>{model.validation.signedVolume.toFixed(2)} mm³</strong></span></div>
                 <button className="button button-primary export-button" onClick={() => exportModel('stl')}><Download size={15} /> Download STL</button>
                 <button className="button button-secondary export-button obj-button" onClick={() => exportModel('obj')}>Export OBJ <ArrowDownToLine size={14} /></button>
-                <div className="mesh-health"><ShieldCheck size={14} /><span><b>Mesh validation</b><small>{model.validation.valid ? 'Watertight · oriented · no duplicate or degenerate faces' : model.validation.errors.join(' ')}</small></span><i className={model.validation.valid ? 'health-good' : 'health-warn'} /></div>
+                <div className="mesh-health"><ShieldCheck size={14} /><span><b>Mesh validation</b><small>{model.validation.valid ? `Valid · ${model.validation.connectedShells} shell${model.validation.connectedShells === 1 ? '' : 's'} · watertight and oriented` : `Invalid · ${model.validation.errors.join(' ')}`}</small></span><i className={model.validation.valid ? 'health-good' : 'health-warn'} /></div>
+                {model.validation.repairSuggestions && model.validation.repairSuggestions.length > 0 && (
+                  <div className="mesh-repair-suggestions">
+                    <b>Repair and topology guidance</b>
+                    {model.validation.repairSuggestions.map((suggestion) => (
+                      <div key={suggestion.code}>
+                        <strong>{suggestion.title}</strong>
+                        <span>{suggestion.effect}</span>
+                        <small>{suggestion.limitations}</small>
+                      </div>
+                    ))}
+                    <small>No repairs are applied automatically. Validate any repaired copy before exporting.</small>
+                  </div>
+                )}
               </>
             ) : (
               <div className="export-empty"><Download size={18} /><b>No model to export yet</b><span>Create your 3D model to enable STL and OBJ downloads.</span></div>
@@ -834,6 +982,7 @@ export default function App() {
   const [settings, setSettings] = useState<ImageSettings>(initialSettings)
   const [dimensions, setDimensions] = useState<Dimensions>({ length: 80, width: 60, height: 20 })
   const [viewReferences, setViewReferences] = useState<ViewReferences>(emptyViewReferences)
+  const [activeOutlineRole, setActiveOutlineRole] = useState<ViewRole | null>(null)
   const [builderMode, setBuilderMode] = useState<BuilderMode>('silhouette')
   const [profileSettings, setProfileSettings] = useState<ProfileSettings>({ rounding: 2, taper: 0 })
   const [units, setUnits] = useState<'mm' | 'cm'>('mm')
@@ -1030,6 +1179,7 @@ export default function App() {
       setActiveProjectId(null)
       setSettings((current) => ({ ...current, cropRegion: undefined }))
       setImageUrl(url)
+      setActiveOutlineRole(null)
       setAiMask(null)
       setAiError(null)
       aiRequestId.current++
@@ -1069,8 +1219,15 @@ export default function App() {
       const imageUrl = await readAsDataUrl(file)
       setViewReferences((current) => ({
         ...current,
-        [role]: { imageUrl, name: file.name },
+        [role]: {
+          imageUrl,
+          name: file.name,
+          imageWidth: null,
+          imageHeight: null,
+          calibration: createDefaultViewCalibration(),
+        },
       }))
+      setActiveOutlineRole((current) => current === role ? null : current)
       setUploadError(null)
     } catch (error) {
       const failure = presentPipelineError(
@@ -1082,7 +1239,7 @@ export default function App() {
       setUploadError(failure.userMessage)
     }
   }
-  const useViewReference = (reference: ViewReference) => {
+  const useViewReference = (role: ViewRole, reference: ViewReference) => {
     aiRequestId.current++
     setAiBusy(false)
     setAiProgress(null)
@@ -1090,6 +1247,7 @@ export default function App() {
     setAiError(null)
     setActiveProjectId(null)
     setImageUrl(reference.imageUrl)
+    setActiveOutlineRole(role)
     setFileName(reference.name)
     setSettings((current) => ({ ...current, cropRegion: reference.cropRegion }))
     setModel(null)
@@ -1102,8 +1260,36 @@ export default function App() {
     if (!imageUrl) return
     setViewReferences((current) => ({
       ...current,
-      [role]: { imageUrl, name: fileName || 'Collage crop', cropRegion: settings.cropRegion },
+      [role]: {
+        imageUrl,
+        name: fileName || 'Collage crop',
+        cropRegion: settings.cropRegion,
+        imageWidth: null,
+        imageHeight: null,
+        calibration: createDefaultViewCalibration(),
+      },
     }))
+  }
+  const updateReferenceCalibration = (role: ViewRole, calibration: ViewCalibration) => {
+    setViewReferences((current) => {
+      const reference = current[role]
+      return reference ? { ...current, [role]: { ...reference, calibration } } : current
+    })
+  }
+  const updateReferenceImageDimensions = (role: ViewRole, imageUrl: string, width: number, height: number) => {
+    setViewReferences((current) => {
+      const reference = current[role]
+      if (!reference || reference.imageUrl !== imageUrl) return current
+      return { ...current, [role]: { ...reference, imageWidth: width, imageHeight: height, imageError: false } }
+    })
+  }
+  const markReferenceImageError = (role: ViewRole, imageUrl: string) => {
+    setViewReferences((current) => {
+      const reference = current[role]
+      if (!reference || reference.imageUrl !== imageUrl) return current
+      return { ...current, [role]: { ...reference, imageError: true } }
+    })
+    setActiveOutlineRole((current) => current === role ? null : current)
   }
   const removeImage = () => {
     aiRequestId.current++
@@ -1112,6 +1298,7 @@ export default function App() {
     setAiMask(null)
     setAiError(null)
     setImageUrl(null)
+    setActiveOutlineRole(null)
     setFileName('')
     setProcessed(null)
     setModel(null)
@@ -1130,7 +1317,7 @@ export default function App() {
         id: projectId,
         name: projectName.trim() || 'Untitled project',
         imageUrl: storedImage,
-        dimensions,
+        dimensions: dimensionsFromMillimeters(dimensions, units),
         units,
         scale,
         maintainAspect,
@@ -1162,11 +1349,12 @@ export default function App() {
     setAiMask(null)
     setAiError(null)
     setViewReferences(emptyViewReferences)
+    setActiveOutlineRole(null)
     setActiveProjectId(project.id)
     setImageUrl(project.imageUrl)
     setFileName(project.name)
     setProjectName(project.name)
-    setDimensions(project.dimensions)
+    setDimensions(dimensionsToMillimeters(project.dimensions, project.units))
     setUnits(project.units)
     setScale(project.scale)
     setMaintainAspect(project.maintainAspect)
@@ -1211,8 +1399,10 @@ export default function App() {
           aiMask && aiMask.imageUrl === imageUrl && aiMask.cropKey === getCropKey(settings),
         )}
         onRunAi={runLocalAi} onUseThreshold={useThresholdTracing}
-        references={viewReferences} onReferenceUpload={handleViewReferenceUpload}
-        onUseReference={useViewReference} onCaptureCrop={captureViewCrop}
+        references={viewReferences} activeOutlineRole={activeOutlineRole}
+        onReferenceUpload={handleViewReferenceUpload} onUseReference={useViewReference}
+        onCaptureCrop={captureViewCrop} onReferenceCalibrationChange={updateReferenceCalibration}
+        onReferenceImageDimensions={updateReferenceImageDimensions} onReferenceImageError={markReferenceImageError}
         settings={settings} setSettings={setSettings} onFile={handleFile} onRemove={removeImage}
         outlineApproved={outlineApproved} setOutlineApproved={setOutlineApproved}
         builderMode={builderMode} setBuilderMode={setBuilderMode}

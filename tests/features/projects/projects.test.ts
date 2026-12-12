@@ -108,4 +108,20 @@ describe('local project storage', () => {
       profileSettings: { rounding: 11, taper: 0 },
     }))).toThrow(/invalid settings/)
   })
+
+  it('keeps existing centimeter project dimensions and scale unchanged on save and load', () => {
+    let stored: string | null = null
+    vi.stubGlobal('localStorage', {
+      getItem: () => stored,
+      setItem: (_key: string, value: string) => { stored = value },
+    })
+    const centimeterProject = project({
+      units: 'cm',
+      dimensions: { length: 12.345, width: 7.89, height: 1.234 },
+      scale: 137,
+    })
+
+    expect(saveProject(centimeterProject)).toEqual([centimeterProject])
+    expect(getProjects()).toEqual([centimeterProject])
+  })
 })

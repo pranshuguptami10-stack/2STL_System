@@ -165,7 +165,7 @@ h1, h2, h3, p { margin-top: 0; }
 .mode-toggle button.mode-selected { color: #e0e2ff; background: #30365b; box-shadow: inset 0 0 0 1px #4c568f; }
 .profile-explanation, .multiview-note, .multiview-limit { margin: 8px 0 0; color: #858894; font-size: 8px; line-height: 1.55; }
 .multiview-limit { color: #b6a879; }
-.view-reference-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 7px; }
+.view-reference-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 7px; }
 .view-reference { min-width: 0; overflow: hidden; border: 1px solid #343640; border-radius: 6px; background: #1b1d24; }
 .view-reference > img, .view-reference-empty { width: 100%; height: 45px; object-fit: contain; display: grid; place-items: center; color: #797d8a; background: #111319; }
 .view-reference > div { display: flex; align-items: center; justify-content: space-between; gap: 3px; padding: 5px 5px 3px; }
@@ -173,6 +173,16 @@ h1, h2, h3, p { margin-top: 0; }
 .view-reference > div button, .view-reference-use { padding: 2px; border: 0; background: none; color: #a4adff; font-size: 7px; cursor: pointer; }
 .view-reference-use { display: block; width: 100%; padding: 4px; border-top: 1px solid #2e3039; text-align: center; }
 .view-reference-use:hover, .view-reference > div button:hover { color: #d3d6ff; }
+.view-reference-axes, .view-reference-extent, .view-reference-error { display: block; padding: 2px 5px; color: #8e93a2; font-size: 6px; line-height: 1.4; }
+.view-reference-error { color: #ff8290; }
+.view-calibration-fields { display: grid !important; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 4px !important; padding: 4px !important; }
+.view-calibration-fields > label { display: grid; gap: 2px; color: #9296a4; font-size: 6px; }
+.view-calibration-fields input:not([type="checkbox"]) { width: 100%; min-width: 0; padding: 3px; border: 1px solid #383b47; border-radius: 3px; background: #12141a; color: #d5d7e0; font-size: 7px; }
+.view-calibration-fields .view-mirror-toggle { grid-column: 1 / -1; display: flex; align-items: center; gap: 4px; }
+.view-mirror-toggle input { margin: 0; }
+.view-alignment-status { margin: 7px 0 0; padding: 6px; border: 1px solid #393d49; border-radius: 4px; color: #b7bac6; font-size: 7px; line-height: 1.45; }
+.alignment-aligned { border-color: #356a5c; color: #8cdbbd; }
+.alignment-needs-calibration, .alignment-scale-mismatch { border-color: #705b34; color: #e4c078; }
 .view-role-select { margin-bottom: 8px; }
 .view-role-select .select-wrap select { width: 90px; }
 .capture-view-button { width: 100%; padding: 7px; font-size: 8px; }
@@ -290,6 +300,7 @@ h1, h2, h3, p { margin-top: 0; }
 .viewer-floating-tools button { display: inline-flex; align-items: center; gap: 5px; padding: 7px 8px; border: 1px solid transparent; border-radius: 5px; color: #a8abb7; background: transparent; font: inherit; font-size: 9px; cursor: pointer; white-space: nowrap; }
 .viewer-floating-tools button:hover { color: #e3e5ed; background: #282a33; }
 .viewer-floating-tools button.active { color: #c5cbff; border-color: #505995; background: #292d46; }
+.viewer-floating-tools button:disabled { opacity: 0.45; cursor: not-allowed; }
 .viewer-mesh-badge { display: grid; gap: 3px; margin-left: 3px; padding: 4px 8px; border-left: 1px solid #383a45; color: #a4a7b2; font-size: 8px; white-space: nowrap; }
 .viewer-mesh-badge b { color: #d5d7df; font-size: 9px; font-weight: 600; }
 .viewer-mesh-badge span { color: #e4a279; }
@@ -361,6 +372,11 @@ h1, h2, h3, p { margin-top: 0; }
 .mesh-health small { color: #7d808b; font-size: 7px; }
 .mesh-health i { margin-left: auto; width: 6px; height: 6px; border-radius: 50%; background: #5fcdb1; box-shadow: 0 0 7px #5fcdb180; }
 .mesh-health i.health-warn { background: #e4ad55; box-shadow: none; }
+.mesh-repair-suggestions { display: grid; gap: 8px; margin-top: 11px; padding: 9px; border: 1px solid #39333a; border-radius: 6px; background: #211e22; }
+.mesh-repair-suggestions > b { color: #d7bc94; font-size: 8px; }
+.mesh-repair-suggestions > div { display: grid; gap: 3px; }
+.mesh-repair-suggestions strong { color: #c5c6cf; font-size: 8px; }
+.mesh-repair-suggestions span, .mesh-repair-suggestions small { color: #858791; font-size: 7px; line-height: 1.5; }
 .export-empty { min-height: 115px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; color: #747782; padding: 8px; }
 .export-empty svg { color: #8589d6; margin-bottom: 8px; }
 .export-empty b { color: #b8bac5; font-size: 9px; font-weight: 600; margin-bottom: 5px; }
