@@ -64,6 +64,8 @@ const initialSettings: ImageSettings = {
   invert: false,
   crop: 0,
   cleanup: 3,
+  adaptiveThreshold: false,
+  targetAspectRatio: undefined,
 }
 const viewRoles: Array<{ key: ViewRole; label: string }> = [
   { key: 'front', label: 'Front' },
@@ -636,8 +638,13 @@ function Workspace({
                 <RangeControl label="Brightness" value={settings.brightness} min={-100} max={100} onChange={(brightness) => updateSettings({ brightness })} />
                 <RangeControl label="Contrast" value={settings.contrast} min={-100} max={100} onChange={(contrast) => updateSettings({ contrast })} />
                 <RangeControl label={aiSeedActive ? 'AI mask cutoff' : 'Threshold'} value={settings.threshold} min={0} max={255} onChange={(threshold) => updateSettings({ threshold })} />
+                <div className="threshold-control-row">
+                  <label className="select-control"><span>Threshold mode</span><span className="select-wrap"><select value={settings.adaptiveThreshold ? 'adaptive' : 'single'} onChange={(event) => updateSettings({ adaptiveThreshold: event.target.value === 'adaptive' })}><option value="single">Single cutoff</option><option value="adaptive">Multi-level (Otsu)</option></select><ChevronDown size={13} /></span></label>
+                  <RangeControl label={aiSeedActive ? 'AI mask cutoff' : 'Threshold'} value={settings.threshold} min={0} max={255} onChange={(threshold) => updateSettings({ threshold })} />
+                </div>
                 <label className="select-control"><span>Foreground</span><span className="select-wrap"><select value={settings.polarity} onChange={(event) => updateSettings({ polarity: event.target.value as ImageSettings['polarity'] })}><option value="auto">Auto detect</option><option value="dark">Dark object</option><option value="light">Light object</option></select><ChevronDown size={13} /></span></label>
                 <RangeControl label="Crop edges" value={settings.crop} min={0} max={20} suffix="%" onChange={(crop) => updateSettings({ crop })} />
+                <RangeControl label="Aspect ratio" value={Math.round((settings.targetAspectRatio ?? 1) * 100) / 100} min={0.1} max={5} step={0.05} suffix="" onChange={(value) => updateSettings({ targetAspectRatio: value })} />
                 <RangeControl label="Noise cleanup" value={settings.cleanup ?? 3} min={0} max={10} onChange={(cleanup) => updateSettings({ cleanup })} />
                 <button className={`toggle-row ${settings.invert ? 'toggle-on' : ''}`} onClick={() => updateSettings({ invert: !settings.invert })}><span><Crop size={14} /> Invert mask</span><i className="toggle"><b /></i></button>
                 <div className="outline-preview">{processed ? <img src={processed.previewUrl} alt="Detected silhouette outline" /> : <div className="outline-empty"><LoaderCircle size={16} /> Preparing outline…</div>}</div>

@@ -38,6 +38,10 @@ export interface ImageSettings {
   crop: number
   cleanup?: number
   cropRegion?: CropRegion
+  /** For multi-threshold adaptive processing: when true, uses Otsu's method + fallback */
+  adaptiveThreshold?: boolean
+  /** Target aspect ratio for forced resize before processing (width / height) */
+  targetAspectRatio?: number
 }
 
 export interface Project {

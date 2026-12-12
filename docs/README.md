@@ -26,6 +26,8 @@ Choose the guide for the part of Image2Print you are using or changing.
 ## Web workspace and mesh service
 
 - [Next.js app overview](../apps/web/README.md)
+- [Production deployment](../apps/web/docs/production-deployment.md): clean
+  environment variables, S3/R2 CORS, health checks, and production logs.
 - [Job lifecycle and API](../apps/web/docs/job-lifecycle.md): presets, session
   history, rate limiting, retries, and current integration limits.
 - [Worker callback contract](../apps/web/docs/worker-contract.md): expected

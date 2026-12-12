@@ -72,7 +72,7 @@ RUN apt-get update \
 COPY --from=python-deps /opt/venv /opt/venv
 COPY --from=blender-build /opt/blender /opt/blender
 WORKDIR /app
-COPY --chown=meshworker:meshworker main.py processor.py blender_export.py storage.py ./
+COPY --chown=meshworker:meshworker main.py processor.py blender_export.py storage.py observability.py ./
 COPY --chown=meshworker:meshworker scripts/verify_stl.py ./scripts/verify_stl.py
 
 USER 10001:10001

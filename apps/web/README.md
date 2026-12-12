@@ -78,13 +78,16 @@ $env:E2E_IMAGE_PATH = '.\fixtures\e2e.png'
 npm run test:e2e
 ```
 
-Set `E2E_BASE_URL` to target another environment. `E2E_TIMEOUT_MS` and
+Set `E2E_BASE_URL` to an explicit deployed or local app origin before running
+the E2E test. `E2E_TIMEOUT_MS` and
 `E2E_POLL_INTERVAL_MS` can tune the completion deadline and state polling.
 See [the job lifecycle guide](docs/job-lifecycle.md) for the full setup.
 
 ## More guides
 
 - [Backend overview](docs/backend.md)
+- [Production deployment](docs/production-deployment.md): environment
+  variables, S3/R2 CORS, deep health check, and structured logs.
 - [Job lifecycle, limits, and presets](docs/job-lifecycle.md)
 - [Database migrations](docs/migrations.md)
 - [Mesh worker contract](docs/worker-contract.md)

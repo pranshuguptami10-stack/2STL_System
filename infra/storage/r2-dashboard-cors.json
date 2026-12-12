@@ -1,0 +1,17 @@
+[
+  {
+    "AllowedOrigins": ["https://your-project.vercel.app"],
+    "AllowedMethods": ["GET", "HEAD"],
+    "AllowedHeaders": ["*"],
+    "ExposeHeaders": [
+      "ETag",
+      "Content-Type",
+      "Content-Length",
+      "Content-Encoding",
+      "Accept-Ranges",
+      "Content-Range",
+      "Last-Modified"
+    ],
+    "MaxAgeSeconds": 3600
+  }
+]

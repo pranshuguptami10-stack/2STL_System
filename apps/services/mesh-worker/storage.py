@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Mapping, Protocol
 
 import boto3
+from botocore.config import Config
 
 
 class S3ClientProtocol(Protocol):
@@ -34,7 +35,12 @@ def create_s3_client() -> S3ClientProtocol:
     secret_key = os.environ.get("S3_SECRET_ACCESS_KEY") or os.environ.get("AWS_SECRET_ACCESS_KEY")
     session_token = os.environ.get("AWS_SESSION_TOKEN")
 
-    options: dict[str, str] = {"region_name": region}
+    if bool(access_key) != bool(secret_key):
+        raise ValueError("Set both S3/AWS access key variables, or use the AWS credential provider chain.")
+
+    options: dict[str, object] = {"region_name": region}
+    path_style = os.environ.get("S3_FORCE_PATH_STYLE", "false").strip().lower() == "true"
+    options["config"] = Config(s3={"addressing_style": "path" if path_style else "virtual"})
     if endpoint:
         options["endpoint_url"] = endpoint
     if access_key and secret_key:

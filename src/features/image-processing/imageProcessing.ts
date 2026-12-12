@@ -52,6 +52,52 @@ function simplifyOpenContour(points: Point[], toleranceSquared: number): Point[]
   return points.filter((_, index) => kept[index] === 1)
 }
 
+/**
+ * Apply contrast stretching and normalization to AI mask data
+ * Enhances foreground/background separation before thresholding
+ */
+function stretchContrast(
+  alphaMask: Uint8Array,
+  width: number,
+  height: number,
+  settings: ImageSettings
+): Uint8Array {
+  const mask = new Uint8Array(alphaMask.length)
+
+  // Find min/max values in the mask
+  let minVal = 255
+  let maxVal = 0
+  for (let i = 0; i < alphaMask.length; i++) {
+    const val = alphaMask[i]
+    if (val < minVal) minVal = val
+    if (val > maxVal) maxVal = val
+  }
+
+  // Apply linear contrast stretching if there's variation
+  const range = maxVal - minVal
+  if (range > 0) {
+    for (let i = 0; i < alphaMask.length; i++) {
+      // Stretch to full 0-255 range
+      const stretched = ((alphaMask[i] - minVal) / range) * 255
+      mask[i] = Math.round(stretched)
+    }
+  } else {
+    // Uniform mask - keep as-is
+    mask.set(alphaMask)
+  }
+
+  // Apply brightness adjustment if needed
+  if (settings.brightness !== 0) {
+    const brightnessFactor = settings.brightness / 100
+    for (let i = 0; i < mask.length; i++) {
+      let val = mask[i] + brightnessFactor * 255
+      mask[i] = Math.max(0, Math.min(255, val))
+    }
+  }
+
+  return mask
+}
+
 function contourSelfIntersects(points: Point[]) {
   const orient = (a: Point, b: Point, c: Point) =>
     (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
@@ -571,6 +617,10 @@ export function processSegmentationMask(
       `AI mask dimensions ${width}x${height} do not match ${alphaMask.length} pixels.`,
     )
   }
+
+  // Apply contrast stretching and normalization preprocessing before thresholding
+  const stretchedMask = stretchContrast(alphaMask, width, height, settings)
+
   const cleanupLevel = settings.cleanup ?? 3
   if (!Number.isInteger(cleanupLevel) || cleanupLevel < 0 || cleanupLevel > 10) {
     throw new PipelineError(
@@ -588,10 +638,11 @@ export function processSegmentationMask(
       `Received AI mask cutoff ${settings.threshold}.`,
     )
   }
-  const mask = new Uint8Array(alphaMask.length)
+
+  const mask = new Uint8Array(stretchedMask.length)
   let foregroundCount = 0
-  for (let index = 0; index < alphaMask.length; index++) {
-    const selected = alphaMask[index] >= settings.threshold
+  for (let index = 0; index < stretchedMask.length; index++) {
+    const selected = stretchedMask[index] >= settings.threshold
     const foreground = settings.invert ? !selected : selected
     mask[index] = foreground ? 1 : 0
     if (foreground) foregroundCount++

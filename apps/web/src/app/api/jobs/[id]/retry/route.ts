@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { jobRecords } from '../../../../../db/schema'
 import { getBrowserSessionId } from '../../../../../../lib/job-session'
 import { submitFalJob } from '../../../../../../lib/fal-jobs'
+import { logger } from '../../../../../../lib/logger'
 
 export const runtime = 'nodejs'
 export const maxDuration = 60
@@ -50,14 +51,14 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       return NextResponse.json({ jobId: job.id, status: 'generating' }, { status: 202 })
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Could not resubmit the fal.ai request.'
-      console.error('Failed to retry fal.ai job', error)
+      logger.error('jobs.retry_fal_submission_failed', error, { jobId: job.id, preset: job.preset })
       await db.update(jobRecords)
         .set({ status: 'failed', errorMessage: message.slice(0, 1000) })
         .where(and(eq(jobRecords.id, job.id), eq(jobRecords.status, 'queued')))
       return NextResponse.json({ error: 'The retry could not be submitted. Please try again.' }, { status: 502 })
     }
   } catch (error) {
-    console.error('Failed to retry conversion job', error)
+    logger.error('jobs.retry_failed', error, { jobId: parsed.data.id })
     return NextResponse.json({ error: 'Could not retry this job right now.' }, { status: 503 })
   }
 }

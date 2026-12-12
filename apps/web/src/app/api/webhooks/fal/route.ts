@@ -4,6 +4,7 @@ import { and, eq } from 'drizzle-orm'
 import { z } from 'zod'
 import { jobRecords } from '../../../../db/schema'
 import { getWorkerWebhookSecret, readBoundedRequestBody, RequestBodyTooLargeError, verifyFalCallbackToken } from '../../../../../lib/webhook-auth'
+import { logger } from '../../../../../lib/logger'
 
 export const runtime = 'nodejs'
 export const maxDuration = 60
@@ -120,14 +121,14 @@ async function dispatchWorkerWithRetries(
       })
       if ((response.status === 408 || response.status === 504) && attempt < MAX_WORKER_DISPATCH_RETRIES) {
         await response.body?.cancel().catch(() => undefined)
-        console.warn('Mesh worker dispatch timed out; retrying', { attempt: attempt + 1 })
+        logger.warn('webhook.worker_dispatch_retry', { attempt: attempt + 1 })
         await new Promise((resolve) => setTimeout(resolve, 300 * (attempt + 1)))
         continue
       }
       return response
     } catch (error) {
       if (!isTimeoutError(error) || attempt >= MAX_WORKER_DISPATCH_RETRIES) throw error
-      console.warn('Mesh worker dispatch timed out; retrying', { attempt: attempt + 1 })
+      logger.warn('webhook.worker_dispatch_retry', { attempt: attempt + 1 })
       await new Promise((resolve) => setTimeout(resolve, 300 * (attempt + 1)))
     }
   }
@@ -143,7 +144,7 @@ export async function POST(request: Request) {
   try {
     tokenIsValid = verifyFalCallbackToken(request, jobId)
   } catch (error) {
-    console.error('Fal webhook secret is unavailable', error)
+    logger.error('webhook.fal_secret_unavailable', error)
     return NextResponse.json({ error: 'Webhook authentication is not configured.' }, { status: 503 })
   }
   if (!tokenIsValid) return NextResponse.json({ error: 'Invalid webhook token.' }, { status: 401 })
@@ -162,7 +163,7 @@ export async function POST(request: Request) {
   try {
     signatureIsValid = await isValidFalSignature(request, rawBody)
   } catch (error) {
-    console.error('Could not verify fal webhook signature', error)
+    logger.error('webhook.fal_signature_verification_unavailable', error)
     return NextResponse.json({ error: 'Webhook signature verification is temporarily unavailable.' }, { status: 503 })
   }
   if (!signatureIsValid) return NextResponse.json({ error: 'Invalid fal webhook signature.' }, { status: 401 })
@@ -233,7 +234,7 @@ export async function POST(request: Request) {
     await db.update(jobRecords).set({ errorMessage: null }).where(eq(jobRecords.id, job.id))
     return NextResponse.json({ received: true, status: 'converting' })
   } catch (error) {
-    console.error('Failed to dispatch fal result to mesh worker', error)
+    logger.error('webhook.worker_dispatch_failed', error, { jobId })
     return NextResponse.json({ error: 'Could not dispatch mesh conversion.' }, { status: 503 })
   }
 }
