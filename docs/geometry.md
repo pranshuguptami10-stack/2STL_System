@@ -4,7 +4,7 @@ The root browser converter creates an extruded solid from a reviewed 2D silhouet
 
 ## Silhouette model
 
-`generateModel(contours, dimensions)` validates contour winding and nesting, rejects invalid or touching boundaries, maps the combined silhouette to requested X/Y dimensions, triangulates caps (including holes), builds side walls, and extrudes symmetrically around Z=0. Dimensions are positive millimeters.
+`generateModel(contours, dimensions, options?)` normalizes duplicate closing/consecutive points and redundant collinear points, rejects invalid or degenerate contours and touching/intersecting boundaries, then determines the smallest containing parent independent of contour order or winding. It maps the combined image-space silhouette (whose Y axis points downward) to centered model space, triangulates caps (including holes), builds consistently oriented side walls, and extrudes symmetrically around Z=0. Dimensions and generated coordinates are positive-size millimeters by default; `options.units` can be set to `'mm'`, `'cm'`, or `'m'` for the supplied dimensions, while returned dimensions, bounds, and exports remain in millimeters.
 
 ## Guided profile model
 
