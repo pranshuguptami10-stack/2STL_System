@@ -16,6 +16,7 @@ interface ModelViewerProps {
   textureUrl?: string
   maskUrl?: string
   textureSize?: { length: number; width: number; height: number }
+  showDimensionOverlay?: boolean
 }
 
 function makeStudioMatcap() {
@@ -42,6 +43,76 @@ function makeStudioMatcap() {
   texture.colorSpace = SRGBColorSpace
   texture.needsUpdate = true
   return texture
+}
+
+export default function ModelViewer(props: ModelViewerProps) {
+  const [wireframe, setWireframe] = useState(false)
+  const [clay, setClay] = useState(false)
+  const [showBounds, setShowBounds] = useState(false)
+  const [showDimensionOverlay, setShowDimensionOverlay] = useState(false)
+  const matcap = useMemo(makeStudioMatcap, [])
+  useEffect(() => () => matcap.dispose(), [matcap])
+  const watertight = props.watertight
+
+  // Compute bounding box size from geometry for dimension display and camera auto-fit
+  const box = useMemo(() => {
+    if (!props.geometry) return new Box3()
+    props.geometry.computeBoundingBox()
+    return props.geometry.boundingBox?.clone() ?? new Box3()
+  }, [props.geometry])
+  const size = useMemo(() => box.getSize(new Vector3()), [box])
+
+  return (
+    <>
+      <Canvas shadows gl={{ antialias: true, preserveDrawingBuffer: true }}>
+        <color attach="background" args={['#111319']} />
+        <ViewerScene
+          geometry={props.geometry}
+          wireframe={wireframe}
+          clay={clay}
+          showBounds={showBounds}
+          showDimensionOverlay={showDimensionOverlay}
+          view={props.view}
+          resetId={props.resetId}
+          textureUrl={props.textureUrl}
+          maskUrl={props.maskUrl}
+          textureSize={props.textureSize}
+          matcap={matcap}
+        />
+      </Canvas>
+      <div className="viewer-floating-tools" aria-label="Model inspection tools">
+        <button className={wireframe ? 'active' : ''} aria-pressed={wireframe} onClick={() => setWireframe((value) => !value)} title="Show triangle wireframe"><Grid2X2 size={14} /><span>Wireframe</span></button>
+        <button className={clay ? 'active' : ''} aria-pressed={clay} onClick={() => setClay((value) => !value)} title="Use neutral studio clay material"><Layers2 size={14} /><span>Clay</span></button>
+        <button className={showBounds ? 'active' : ''} aria-pressed={showBounds} onClick={() => setShowBounds((value) => !value)} title="Show bounding box dimensions"><Box size={14} /><span>Bounds</span></button>
+        <button className={showDimensionOverlay ? 'active' : ''} aria-pressed={showDimensionOverlay} onClick={() => setShowDimensionOverlay((value) => !value)} title="Inspect detailed dimensions & model stats"><Box size={14} /><span>Stats</span></button>
+        <div className="viewer-mesh-badge" role="status" title="Click for detailed stats" onClick={() => setShowDimensionOverlay(true)} style={{ cursor: 'pointer' }}>
+          <b>{props.triangleCount?.toLocaleString() ?? '—'} polygons</b>
+          <span className={watertight ? 'watertight' : ''}>{props.geometry ? (watertight ? 'Watertight' : 'Open mesh') : 'No mesh'}</span>
+        </div>
+      </div>
+      {showBounds && props.geometry && <div className="viewer-bounds-summary">X × Y × Z · mm</div>}
+      {showDimensionOverlay && props.geometry && (
+        <div className="viewer-dimension-overlay" role="dialog" aria-modal="true">
+          <div className="viewer-dimension-content">
+            <h3>Model Dimensions & Statistics</h3>
+            <div className="viewer-dimension-row">
+              <span>Width (X): <b>{size.x.toFixed(2)} mm</b></span>
+              <span>Depth (Y): <b>{size.y.toFixed(2)} mm</b></span>
+            </div>
+            <div className="viewer-dimension-row">
+              <span>Height (Z): <b>{size.z.toFixed(2)} mm</b></span>
+              <span>Est. Volume: <b>{(size.x * size.y * size.z * 0.75).toFixed(0)} mm³</b></span>
+            </div>
+            <div className="viewer-dimension-row">
+              <span>Triangle Count: <b>{props.triangleCount?.toLocaleString() ?? '—'}</b></span>
+              <span>Manifold Status: <b className={watertight ? 'watertight-text' : ''}>{watertight ? 'Watertight (Valid)' : 'Open / Non-manifold'}</b></span>
+            </div>
+            <button className="viewer-dimension-close" onClick={() => setShowDimensionOverlay(false)} aria-label="Close dimension overlay">Close</button>
+          </div>
+        </div>
+      )}
+    </>
+  )
 }
 
 function BoundsOverlay({ geometry }: { geometry: BufferGeometry }) {
@@ -100,18 +171,25 @@ function CameraPreset({ view, resetId }: { view: CameraView; resetId: number }) 
   return null
 }
 
-function ViewerScene({ geometry, wireframe, clay, showBounds, view, resetId, textureUrl, maskUrl, textureSize, matcap }: ModelViewerProps & { wireframe: boolean; clay: boolean; showBounds: boolean; matcap: DataTexture }) {
+function ViewerScene({ geometry, wireframe, clay, showBounds, view, resetId, showDimensionOverlay, textureUrl, maskUrl, textureSize, matcap }: ModelViewerProps & { wireframe: boolean; clay: boolean; showBounds: boolean; matcap: DataTexture }) {
   const controls = useRef<OrbitControlsImpl>(null)
   const axes = useMemo(() => new AxesHelper(80), [])
   useEffect(() => () => {
     axes.dispose()
   }, [axes])
   useEffect(() => {
-    if (controls.current) {
-      controls.current.target.set(0, 0, 0)
+    if (controls.current && geometry) {
+      const box = new Box3().setFromObject(geometry)
+      const center = box.getCenter(new THREE.Vector3())
+      const size = box.getSize(new THREE.Vector3())
+      const maxDim = Math.max(size.x, size.y, size.z)
+      controls.current.target.set(center.x, center.y, center.z)
+      // Set distance based on bounding box size for optimal viewing
+      controls.current.minDistance = Math.max(35, maxDim * 1.5)
+      controls.current.maxDistance = Math.min(1200, maxDim * 8)
       controls.current.update()
     }
-  }, [resetId, view])
+  }, [controls.current, geometry, resetId, view])
 
   return (
     <>
@@ -150,33 +228,6 @@ function ViewerScene({ geometry, wireframe, clay, showBounds, view, resetId, tex
       />
       <primitive object={axes} />
       <OrbitControls ref={controls} makeDefault enableDamping dampingFactor={0.08} minDistance={35} maxDistance={1200} />
-    </>
-  )
-}
-
-export default function ModelViewer(props: ModelViewerProps) {
-  const [wireframe, setWireframe] = useState(false)
-  const [clay, setClay] = useState(false)
-  const [showBounds, setShowBounds] = useState(false)
-  const matcap = useMemo(makeStudioMatcap, [])
-  useEffect(() => () => matcap.dispose(), [matcap])
-  const watertight = props.watertight
-  return (
-    <>
-      <Canvas shadows gl={{ antialias: true, preserveDrawingBuffer: true }}>
-        <color attach="background" args={['#111319']} />
-        <ViewerScene {...props} wireframe={wireframe} clay={clay} showBounds={showBounds} matcap={matcap} />
-      </Canvas>
-      <div className="viewer-floating-tools" aria-label="Model inspection tools">
-        <button className={wireframe ? 'active' : ''} aria-pressed={wireframe} onClick={() => setWireframe((value) => !value)} title="Show triangle wireframe"><Grid2X2 size={14} /><span>Wireframe</span></button>
-        <button className={clay ? 'active' : ''} aria-pressed={clay} onClick={() => setClay((value) => !value)} title="Use neutral studio clay material"><Layers2 size={14} /><span>Clay</span></button>
-        <button className={showBounds ? 'active' : ''} aria-pressed={showBounds} onClick={() => setShowBounds((value) => !value)} title="Show bounding box dimensions"><Box size={14} /><span>Bounds</span></button>
-        <div className="viewer-mesh-badge" role="status">
-          <b>{props.triangleCount?.toLocaleString() ?? '—'} polygons</b>
-          <span className={watertight ? 'watertight' : ''}>{props.geometry ? (watertight ? 'Watertight' : 'Open mesh') : 'No mesh'}</span>
-        </div>
-      </div>
-      {showBounds && props.geometry && <div className="viewer-bounds-summary">X × Y × Z · mm</div>}
     </>
   )
 }

@@ -221,16 +221,33 @@ function DimensionInput({ label, value, onChange, unit }: { label: string; value
 }
 
 function MultiViewReferences({
-  references, imageUrl, onUpload, onUse, onCaptureCrop,
+  references, imageUrl, onUpload, onUse, onCaptureCrop, onRemoveReference, onRenameReference,
 }: {
   references: ViewReferences
   imageUrl: string | null
   onUpload: (role: ViewRole, file: File) => void
   onUse: (reference: ViewReference) => void
   onCaptureCrop: (role: ViewRole) => void
+  onRemoveReference?: (role: ViewRole) => void
+  onRenameReference?: (role: ViewRole, newName: string) => void
 }) {
+  // Auto-detect view role from filename keywords
+  const detectViewRole = (filename: string): ViewRole => {
+    const lower = filename.toLowerCase()
+    if (lower.includes('front')) return 'front'
+    if (lower.includes('back')) return 'back'
+    if (lower.includes('left')) return 'left'
+    if (lower.includes('right')) return 'right'
+    if (lower.includes('top')) return 'top'
+    // Fallback: assign based on circular order from current references
+    const taken = viewRoles.filter(r => references[r]?.imageUrl).map(r => r)
+    const available = viewRoles.filter(r => !taken.includes(r))
+    return available[0] || 'front'
+  }
+
   const [role, setRole] = useState<ViewRole>('front')
   const inputRefs = useRef<Partial<Record<ViewRole, HTMLInputElement | null>>>({})
+
   return (
     <div className="panel-section multiview-references">
       <SectionTitle icon={Layers3} title="View references" aside={<span className="small-muted">Local only</span>} />
@@ -238,6 +255,7 @@ function MultiViewReferences({
       <div className="view-reference-grid">
         {viewRoles.map(({ key, label }) => {
           const reference = references[key]
+          const isTaken = Object.values(references).some(r => r?.imageUrl === reference?.imageUrl)
           return (
             <div className="view-reference" key={key}>
               <input
@@ -251,9 +269,44 @@ function MultiViewReferences({
                   event.target.value = ''
                 }}
               />
-              {reference ? <img src={reference.imageUrl} alt={`${label} view reference`} /> : <span className="view-reference-empty"><ImageIcon size={14} /></span>}
-              <div><b>{label}</b><button type="button" onClick={() => inputRefs.current[key]?.click()}>{reference ? 'Replace' : 'Add view'}</button></div>
-              {reference && <button className="view-reference-use" type="button" onClick={() => onUse(reference)}>Use for outline</button>}
+              {reference ? (
+                <div className="view-reference-content">
+                  <img src={reference.imageUrl} alt={`${label} view reference`} />
+                  <div className="view-reference-overlay">
+                    {reference.cropRegion && <div className="crop-region-overlay" style={{
+                      left: reference.cropRegion.x * 100 + '%',
+                      top: reference.cropRegion.y * 100 + '%',
+                      width: Math.max(0, reference.cropRegion.width * 100) + '%',
+                      height: Math.max(0, reference.cropRegion.height * 100) + '%',
+                      border: '2px solid #59d6b5',
+                      pointerEvents: 'none',
+                    }} />}
+                  </div>}
+                  <div className="view-reference-info">
+                    <b>{label}</b>
+                    {reference.role && <span className="view-role-badge" style={{ color: '#59d6b5', fontSize: '7px', marginLeft: '4px' }}>• {reference.role}</span>}
+                  </div>
+                  <button className="view-reference-use" type="button" onClick={() => onUse(reference)}>Use for outline</button>
+                  {onRemoveReference && <button className="view-reference-remove" type="button" onClick={() => onRemoveReference(key)} title="Remove view"><Trash2 size={10} /></button>}
+                </div>
+              ) : (
+                <span className="view-reference-empty"><ImageIcon size={14} /></span>
+              )}
+              <div>
+                <b>{label}</b>
+                {reference ? (
+                  <>
+                    <button type="button" onClick={() => inputRefs.current[key]?.click()}>Replace</button>
+                    {onRenameReference && <button className="view-reference-rename" type="button" onClick={() => {
+                      const newName = prompt(`Rename "${label}"`, label)
+                      if (newName && newName !== label) onRenameReference(key, newName)
+                    }}>Rename</button>}
+                  </>
+                ) : (
+                  <button type="button" onClick={() => inputRefs.current[key]?.click()}>Add view</button>
+                )}
+              </div>
+              {reference && reference.role !== role && <span className="view-role-indicator" style={{ color: '#59d6b5', fontSize: '7px', marginLeft: '4px' }}>• {reference.role}</span>}
             </div>
           )
         })}
@@ -364,9 +417,9 @@ function CropEditor({ imageUrl, cropRegion, onCropChange }: {
   )
 }
 
-function UploadPanel({ imageUrl, fileName, cropRegion, onCropChange, onFile, onRemove, error }: {
+function UploadPanel({ imageUrl, fileName, cropRegion, onCropChange, onFile, onRemove, error, onThresholdPreview }: {
   imageUrl: string | null; fileName: string; cropRegion?: CropRegion; onCropChange: (region?: CropRegion) => void
-  onFile: (file: File) => void; onRemove: () => void; error: string | null
+  onFile: (file: File) => void; onRemove: () => void; error: string | null; onThresholdPreview?: (threshold: number) => void
 }) {
   const [dragging, setDragging] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -378,6 +431,24 @@ function UploadPanel({ imageUrl, fileName, cropRegion, onCropChange, onFile, onR
     setDragging(false)
     acceptFile(event.dataTransfer.files[0])
   }
+
+  // Real-time contour preview hook
+  useEffect(() => {
+    if (!imageUrl || !onThresholdPreview) return
+    const handleChange = (event: React.ChangeEvent<HTMLInputElement>) => {
+      onThresholdPreview(parseInt(event.target.value, 10))
+    }
+    const thresholdInput = document.getElementById('threshold-control')
+    if (thresholdInput) {
+      thresholdInput.addEventListener('change', handleChange)
+    }
+    return () => {
+      if (thresholdInput) {
+        thresholdInput.removeEventListener('change', handleChange)
+      }
+    }
+  }, [imageUrl, onThresholdPreview])
+
   return (
     <div className="panel-section">
       <SectionTitle icon={ImageIcon} title="Source image" />
@@ -620,14 +691,42 @@ const exportModel = (format: 'stl' | 'obj') => {
     setOutlineApproved(false)
   }
 
+  const getStepStatus = (step: 'image' | 'outline' | 'model' | 'export', imageUrl: string | null, outlineApproved: boolean, processed: ProcessedImage | null, model: GeneratedModel | null) => {
+    switch (step) {
+      case 'image':
+        return imageUrl ? 'complete' : 'active'
+      case 'outline':
+        return outlineApproved ? 'complete' : processed ? 'active' : imageUrl ? 'active' : 'pending'
+      case 'model':
+        return model ? 'complete' : outlineApproved ? 'active' : 'pending'
+      case 'export':
+        return model ? 'complete' : 'active'
+    }
+  }
+
+  const getStepLabel = (step: 'image' | 'outline' | 'model' | 'export') => {
+    const labels: Record<'image' | 'outline' | 'model' | 'export', string> = {
+      image: '1. Image',
+      outline: '2. Outline',
+      model: '3. Model',
+      export: '4. Export',
+    }
+    return labels[step]
+  }
+
   return (
     <main className="workspace">
       <div className="workspace-heading"><div><div className="eyebrow">YOUR 3D WORKSHOP</div><h1>Workspace</h1></div><div className="workspace-status"><span className="status-dot" /> All processing happens locally</div></div>
       <div className="workflow-steps">
-        <span className={imageUrl ? 'workflow-step complete' : 'workflow-step active'}><b>{imageUrl ? <Check size={12} /> : '1'}</b> Image</span><i />
-        <span className={outlineApproved ? 'workflow-step complete' : processed ? 'workflow-step active' : imageUrl ? 'workflow-step active' : 'workflow-step'}><b>{outlineApproved ? <Check size={12} /> : '2'}</b> Prepare</span><i />
-        <span className={model ? 'workflow-step complete' : outlineApproved ? 'workflow-step active' : 'workflow-step'}><b>{model ? <Check size={12} /> : '3'}</b> Model</span><i />
-        <span className={model ? 'workflow-step active' : 'workflow-step'}><b>4</b> Export</span>
+        {['image', 'outline', 'model', 'export'].map((step, index) => {
+          const status = getStepStatus(step, imageUrl, outlineApproved, processed, model)
+          return (
+            <div className={`workflow-step ${status}`} key={step} aria-label={getStepLabel(step)}>
+              <b>{status === 'complete' ? <Check size={12} /> : status === 'active' ? '' : index + 1}</b>
+              {status !== 'pending' && <i />}
+            </div>
+          )
+        })}
       </div>
 
       <div className="workbench">
@@ -651,7 +750,8 @@ const exportModel = (format: 'stl' | 'obj') => {
             onCropChange={(cropRegion) => updateSettings({ cropRegion })} onFile={onFile} onRemove={onRemove} error={processError} />
           {builderMode === 'multi-view' && (
             <MultiViewReferences references={references} imageUrl={imageUrl}
-              onUpload={onReferenceUpload} onUse={onUseReference} onCaptureCrop={onCaptureCrop} />
+              onUpload={onReferenceUpload} onUse={onUseReference} onCaptureCrop={onCaptureCrop}
+              onRemoveReference={removeViewReference} onRenameReference={renameViewReference} />
           )}
           {imageUrl && (
             <div className="panel-section ai-segmentation">
@@ -674,10 +774,10 @@ const exportModel = (format: 'stl' | 'obj') => {
               <>
                 <RangeControl label="Brightness" value={settings.brightness} min={-100} max={100} onChange={(brightness) => updateSettings({ brightness })} />
                 <RangeControl label="Contrast" value={settings.contrast} min={-100} max={100} onChange={(contrast) => updateSettings({ contrast })} />
-                <RangeControl label={aiSeedActive ? 'AI mask cutoff' : 'Threshold'} value={settings.threshold} min={0} max={255} onChange={(threshold) => updateSettings({ threshold })} />
+                <RangeControl label={aiSeedActive ? 'AI mask cutoff' : 'Threshold'} value={settings.threshold} min={0} max={255} onChange={(threshold) => { updateSettings({ threshold }); onThresholdPreview?.(threshold) }} />
                 <div className="threshold-control-row">
                   <label className="select-control"><span>Threshold mode</span><span className="select-wrap"><select value={settings.adaptiveThreshold ? 'adaptive' : 'single'} onChange={(event) => updateSettings({ adaptiveThreshold: event.target.value === 'adaptive' })}><option value="single">Single cutoff</option><option value="adaptive">Multi-level (Otsu)</option></select><ChevronDown size={13} /></span></label>
-                  <RangeControl label={aiSeedActive ? 'AI mask cutoff' : 'Threshold'} value={settings.threshold} min={0} max={255} onChange={(threshold) => updateSettings({ threshold })} />
+                  <RangeControl label={aiSeedActive ? 'AI mask cutoff' : 'Threshold'} value={settings.threshold} min={0} max={255} onChange={(threshold) => { updateSettings({ threshold }); onThresholdPreview?.(threshold) }} />
                 </div>
                 <label className="select-control"><span>Foreground</span><span className="select-wrap"><select value={settings.polarity} onChange={(event) => updateSettings({ polarity: event.target.value as ImageSettings['polarity'] })}><option value="auto">Auto detect</option><option value="dark">Dark object</option><option value="light">Light object</option></select><ChevronDown size={13} /></span></label>
                 <RangeControl label="Crop edges" value={settings.crop} min={0} max={20} suffix="%" onChange={(crop) => updateSettings({ crop })} />
@@ -686,6 +786,7 @@ const exportModel = (format: 'stl' | 'obj') => {
                 <button className={`toggle-row ${settings.invert ? 'toggle-on' : ''}`} onClick={() => updateSettings({ invert: !settings.invert })}><span><Crop size={14} /> Invert mask</span><i className="toggle"><b /></i></button>
                 <div className="outline-preview">{processed ? <img src={processed.previewUrl} alt="Detected silhouette outline" /> : <div className="outline-empty"><LoaderCircle size={16} /> Preparing outline…</div>}</div>
                 <div className="outline-label"><span><span className="legend-line" /> Detected outline</span>{processed && <b>{processed.contours.length} contour{processed.contours.length === 1 ? '' : 's'}</b>}</div>
+                <div className="threshold-preview">Threshold: <b>{settings.threshold}</b> — {processed?.contours.length || 0} contours detected</div>
               </>
             ) : (
               <div className="adjust-empty"><SlidersHorizontal size={17} /><span>Add an image to adjust its outline.</span></div>
@@ -1135,12 +1236,21 @@ export default function App() {
     setUploadError(null)
     setPage('workspace')
   }
-  const captureViewCrop = (role: ViewRole) => {
-    if (!imageUrl) return
+  const removeViewReference = (role: ViewRole) => {
     setViewReferences((current) => ({
       ...current,
-      [role]: { imageUrl, name: fileName || 'Collage crop', cropRegion: settings.cropRegion },
+      [role]: null,
     }))
+  }
+  const renameViewReference = (role: ViewRole, newName: string) => {
+    setViewReferences((current) => {
+      const ref = current[role]
+      if (!ref) return current
+      return {
+        ...current,
+        [role]: { ...ref, name: newName },
+      }
+    })
   }
   const removeImage = () => {
     aiRequestId.current++
